@@ -60,13 +60,14 @@ class OfflineParaformerModel::Impl {
   }
 std::vector<Ort::Value> Forward(
     std::vector<Ort::Value> inputs) const {
+  // Preserve model output order, including optional CIF outputs used by the
+  // recognizer to populate token timestamps. Two-output models stay supported.
   if (inputs.size() == 2) {
     // 原两输入：feats, feats_len
     const char* input_names[] = {input_names_[0].c_str(), input_names_[1].c_str()};
-    const char* output_names[] = {output_names_[0].c_str(), output_names_[1].c_str()};
     return sess_->Run(Ort::RunOptions{nullptr},
                       input_names, inputs.data(), inputs.size(),
-                      output_names, 2);
+                      output_names_ptr_.data(), output_names_ptr_.size());
   } else if (inputs.size() == 3) {
     // 三输入：feats, feats_len, hw_emb
     if (input_names_.size() < 3) {
@@ -78,14 +79,9 @@ std::vector<Ort::Value> Forward(
         input_names_[1].c_str(),
         input_names_[2].c_str()
     };
-    // 输出只取前两个（logits, logits_len），忽略 timestamp 等
-    const char* output_names[] = {
-        output_names_[0].c_str(),
-        output_names_[1].c_str()
-    };
     return sess_->Run(Ort::RunOptions{nullptr},
                       input_names, inputs.data(), inputs.size(),
-                      output_names, 2);
+                      output_names_ptr_.data(), output_names_ptr_.size());
   } else {
     SHERPA_ONNX_LOGE("Unsupported inputs count: %zu", inputs.size());
     return {};
