@@ -62,19 +62,15 @@ class SeacoRecognizer final : public OfflineRecognizerImpl {
       std::vector<int16_t> pcm(input.size());MaliG720Pcm16(input.data(),pcm.data(),input.size());
       SeacoGpuResult gpu{};char err[2048]{};const auto words=s->GetOption("mali_g720.seaco.words");
       if(recognize_(handle_,pcm.data(),pcm.size(),words.c_str(),&gpu,err,sizeof(err)))throw std::runtime_error(err);
-      if(gpu.count>512||gpu.text_bytes>131072||!gpu.text||(gpu.count&&(!gpu.ids||!gpu.scores||!gpu.frame_indices))||gpu.result_reads!=1||gpu.intermediate_reads)
+      if(gpu.count>512||gpu.text_bytes>131072||!gpu.text||(gpu.count&&(!gpu.ids||!gpu.scores))||gpu.result_reads!=1||gpu.intermediate_reads)
         throw std::runtime_error("invalid SeACo GPU result");
       OfflineRecognitionResult r;r.text.assign(gpu.text,gpu.text_bytes);
-      int previous_frame=-1;
-      const int feature_frames=static_cast<int>((input.size()-400)/160+1);
-      const int encoder_frames=(feature_frames+5)/6;
-      for(size_t j=0;j<gpu.count;++j){int id=gpu.ids[j];float score=gpu.scores[j];int frame=gpu.frame_indices[j];
-        if(id<0||id>=int(tokens_.size())||!std::isfinite(score)||score>2e-5f||frame<0||frame>=encoder_frames||frame<previous_frame)
-          throw std::runtime_error("invalid SeACo token/score/timestamp");
-        previous_frame=frame;
+      for(size_t j=0;j<gpu.count;++j){int id=gpu.ids[j];float score=gpu.scores[j];
+        if(id<0||id>=int(tokens_.size())||!std::isfinite(score)||score>2e-5f)throw std::runtime_error("invalid SeACo token/score");
         if(id<=2)continue; // Same control tokens excluded by GPU UTF-8 generation.
-        r.tokens.push_back(tokens_[id]);r.timestamps.push_back(frame*0.06f);r.ys_log_probs.push_back(score);
+        r.tokens.push_back(tokens_[id]);r.ys_log_probs.push_back(score);
       }
+      // No timestamp model is claimed by the source GPU release.
       r.text=ApplyInverseTextNormalization(std::move(r.text));r.text=ApplyHomophoneReplacer(std::move(r.text));s->SetResult(r);
     }
   }

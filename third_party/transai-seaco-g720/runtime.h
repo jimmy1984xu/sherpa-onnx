@@ -273,8 +273,7 @@ struct Runtime{
   if(bytes%2||samples<400||samples>480000)throw std::runtime_error("PCM must contain 400..480000 int16 samples");
   if(R<1||R>500)throw std::runtime_error("input must be 16k mono PCM <=30 seconds");
   int actualR=R;R=plan_capacity(R);result_capacity=R;
-  int score_offset=R+2+(R*(max_token_bytes+2)+4)/4;
-  int time_offset=score_offset+R;int result_words=time_offset+R;
+  int score_offset=R+2+(R*(max_token_bytes+2)+4)/4;int result_words=score_offset+R;
   std::string key=std::to_string(R)+":"+std::to_string(use_hw);
   auto found=cache.find(key);
   if(!capture&&found!=cache.end()){
@@ -296,7 +295,8 @@ struct Runtime{
   auto alpha=tensor(R,1,0,4);
   run("alpha_project",{size_t(R)*64},{64},conv.mem(),weights,off("predictor.cif_output.h",2),off("predictor.cif_output.bias"),alpha.mem(),R);
   auto cif=tensor(R,512,1);
-  run("cif",{512},{64},enc.mem(),alpha.mem(),cif.mem(),dims,R,model["predictor_tail"].get<float>(),result.mem(),time_offset);
+  // Compatibility mode: the deployed SeACo AOT uses the legacy CIF ABI and does not support token timestamps.
+  run("cif",{512},{64},enc.mem(),alpha.mem(),cif.mem(),dims,R,model["predictor_tail"].get<float>());
   auto hidden=decoder(cif,enc,"decoder");auto logits=linear(hidden,"decoder.output_layer");Tensor hw=logits;
   if(use_hw){Tensor mem=embedding;std::vector<Tensor>selected;if(hotcount>50){auto filtered=asf(hidden);mem=filtered.first;selected=std::move(filtered.second);}
    auto stacked=tensor(R*2,512,5);

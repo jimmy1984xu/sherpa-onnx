@@ -36,10 +36,10 @@ EXPORT int transai_seaco_recognize(void *handle,const int16_t *pcm,size_t sample
   double ms;
   s.packet=s.gpu.infer(pcm,samples*sizeof(*pcm),hot,ms);int R=s.gpu.result_capacity,count=s.packet.at(0),len=s.packet.at(R+1);
   int score_offset=R+2+(R*(s.gpu.max_token_bytes+2)+4)/4;
-  if(count<0||count>R||len<0||len>=int((score_offset-R-2)*4)||s.packet.size()!=size_t(score_offset+2*R))throw std::runtime_error("SeACo GPU packet bounds");
+  if(count<0||count>R||len<0||len>=int((score_offset-R-2)*4)||s.packet.size()!=size_t(score_offset+R))throw std::runtime_error("SeACo GPU packet bounds");
   s.text.assign(reinterpret_cast<const char*>(s.packet.data()+R+2),len);s.scores.resize(count);
   for(int i=0;i<count;++i)std::memcpy(&s.scores[i],&s.packet[score_offset+i],4);
-  *out={s.packet.data()+1,s.scores.data(),s.packet.data()+score_offset+R,s.text.data(),size_t(count),s.text.size(),s.gpu.result_reads,s.gpu.intermediate_reads};
+  *out={s.packet.data()+1,s.scores.data(),s.text.data(),size_t(count),s.text.size(),s.gpu.result_reads,s.gpu.intermediate_reads};
   if(out->result_reads!=1||out->intermediate_reads)throw std::runtime_error("SeACo GPU transport policy");
   std::cerr<<"SEACO_GPU cpu_model=0 cpu_hotword_lstm=0 intermediate_reads=0 result_reads=1 score_logsoftmax=1 hotwords="<<hot<<"\n";
   return 0;
