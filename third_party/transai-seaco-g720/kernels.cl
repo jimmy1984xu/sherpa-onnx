@@ -267,10 +267,10 @@ __kernel void alpha_project(__global const ACT*x,__global const float*wf,ulong w
  for(int k=l;k<512;k+=64)s+=(float)x[r*512+k]*(float)w[wo+(k/4)*64+(k%4)*16];v[l]=s;barrier(CLK_LOCAL_MEM_FENCE);
  for(int j=32;j;j>>=1){if(l<j)v[l]+=v[l+j];barrier(CLK_LOCAL_MEM_FENCE);}if(!l)a[r]=1.f/(1.f+exp(-(v[0]+wf[bo])));
 }
-__kernel void cif(__global const ACT*x,__global const float*a,__global ACT*y,__global int*d,int R,float tail){
+__kernel void cif(__global const ACT*x,__global const float*a,__global ACT*y,__global int*d,int R,float tail,__global int*time_indices,int time_offset){
  int c=get_global_id(0);if(c>=512)return;float integrate=0,frame=0;int n=0;
- for(int t=0;t<d[0];t++){float al=a[t],completion=1.f-integrate;integrate+=al;int fire=integrate>=1.f;float cur=fire?completion:al;frame+=cur*x[t*512+c];if(fire){y[n*512+c]=frame;n++;integrate-=1.f;frame=(al-cur)*x[t*512+c];}}
- integrate+=tail;if(integrate>=1.f){y[n*512+c]=frame;n++;}if(c==0){d[1]=n;d[5]=2*n;}
+ for(int t=0;t<d[0];t++){float al=a[t],completion=1.f-integrate;integrate+=al;int fire=integrate>=1.f;float cur=fire?completion:al;frame+=cur*x[t*512+c];if(fire){y[n*512+c]=frame;if(c==0)time_indices[time_offset+n]=t;n++;integrate-=1.f;frame=(al-cur)*x[t*512+c];}}
+ integrate+=tail;if(integrate>=1.f){y[n*512+c]=frame;if(c==0)time_indices[time_offset+n]=max(d[0]-1,0);n++;}if(c==0){d[1]=n;d[5]=2*n;}
 }
 __kernel void choose(__global const ACT*base,__global const ACT*hw,__global int*res,
  int R,int N,int use_hw,int nobias,__global const int*d,int score_offset){int r=get_group_id(0),l=get_local_id(0);if(r==0&&l==0)res[0]=d[1];if(r>=d[1])return;
