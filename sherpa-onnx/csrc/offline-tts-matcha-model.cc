@@ -24,6 +24,7 @@
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
 #include "sherpa-onnx/csrc/session.h"
+#include "sherpa-onnx/csrc/matcha-neon/session.h"
 #include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
@@ -33,10 +34,21 @@ class OfflineTtsMatchaModel::Impl {
   explicit Impl(const OfflineTtsModelConfig &config)
       : config_(config),
         env_(CreateOrtEnv()),
-        sess_opts_(GetSessionOptions(config)),
+        sess_opts_(
+#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
+        config.provider == "neon" ? transai::matcha_neon::Options(config) :
+#endif
+        GetSessionOptions(config)
+        ),
         allocator_{} {
-    sess_ = std::make_unique<Ort::Session>(
-        env_, SHERPA_ONNX_TO_ORT_PATH(config.matcha.acoustic_model), sess_opts_);
+#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
+    if (config.provider == "neon") {
+      sess_ = transai::matcha_neon::Session(env_, config.matcha.acoustic_model, sess_opts_, mapped_model_);
+    } else
+#endif
+    {
+      sess_ = std::make_unique<Ort::Session>(env_, SHERPA_ONNX_TO_ORT_PATH(config.matcha.acoustic_model), sess_opts_);
+    }
     Init(nullptr, 0);
   }
 
@@ -44,7 +56,12 @@ class OfflineTtsMatchaModel::Impl {
   Impl(Manager *mgr, const OfflineTtsModelConfig &config)
       : config_(config),
         env_(CreateOrtEnv()),
-        sess_opts_(GetSessionOptions(config)),
+        sess_opts_(
+#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
+        config.provider == "neon" ? transai::matcha_neon::Options(config) :
+#endif
+        GetSessionOptions(config)
+        ),
         allocator_{} {
     auto buf = ReadFile(mgr, config.matcha.acoustic_model);
     Init(buf.data(), buf.size());
@@ -196,6 +213,9 @@ class OfflineTtsMatchaModel::Impl {
   Ort::SessionOptions sess_opts_;
   Ort::AllocatorWithDefaultOptions allocator_;
 
+  #ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
+  std::unique_ptr<transai::aot::Mapping> mapped_model_;
+#endif
   std::unique_ptr<Ort::Session> sess_;
 
   std::vector<std::string> input_names_;

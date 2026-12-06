@@ -177,6 +177,10 @@ void OfflineTtsConfig::Register(ParseOptions *po) {
 }
 
 bool OfflineTtsConfig::Validate() const {
+  if (model.provider == "neon" && (!rule_fsts.empty() || !rule_fars.empty())) {
+    SHERPA_ONNX_LOGE("NEON TTS uses the text rules packaged in its AOT.");
+    return false;
+  }
   if (!rule_fsts.empty()) {
     std::vector<std::string> files;
     SplitStringToVector(rule_fsts, ",", false, &files);
@@ -222,6 +226,9 @@ std::string OfflineTtsConfig::ToString() const {
 
 OfflineTts::OfflineTts(const OfflineTtsConfig &config)
     : impl_(OfflineTtsImpl::Create(config)) {}
+
+OfflineTts::OfflineTts(std::unique_ptr<OfflineTtsImpl> impl)
+    : impl_(std::move(impl)) {}
 
 template <typename Manager>
 OfflineTts::OfflineTts(Manager *mgr, const OfflineTtsConfig &config)

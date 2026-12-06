@@ -101,6 +101,7 @@ class OfflineTts {
  public:
   ~OfflineTts();
   explicit OfflineTts(const OfflineTtsConfig &config);
+  explicit OfflineTts(std::unique_ptr<OfflineTtsImpl> impl);
 
   template <typename Manager>
   OfflineTts(Manager *mgr, const OfflineTtsConfig &config);

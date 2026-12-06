@@ -122,6 +122,9 @@ static ModelType GetModelType(char *model_data, size_t model_data_length,
 }
 
 std::unique_ptr<Vocoder> Vocoder::Create(const OfflineTtsModelConfig &config) {
+#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
+  if(config.provider=="neon")return std::make_unique<VocosVocoder>(config);
+#endif
   auto model_type = ModelType::kUnknown;
   if (!config.matcha.vocoder.empty()) {
     model_type = GetModelType(config.matcha.vocoder, config.debug);
