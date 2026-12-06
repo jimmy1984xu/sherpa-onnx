@@ -1,0 +1,57 @@
+#include "offline-tts-moss-impl.h"
+
+#include "sherpa-onnx/csrc/moss-audio.h"
+
+namespace sherpa_onnx {
+
+OfflineTtsMossImpl::OfflineTtsMossImpl(const std::string& model_dir, int num_threads)
+    : engine_(model_dir, num_threads) {
+  const auto status = tokenizer_.LoadFromSerializedProto(
+      transai::aot::File::Open(model_dir)->Text("tokenizer/tokenizer.model"));
+  moss::require(status.ok(), status.ToString());
+}
+
+GeneratedAudio OfflineTtsMossImpl::Generate(const std::string& text, const GenerationConfig& config,
+                                            GeneratedAudioCallback callback) const {
+  const auto start = moss::Clock::now();
+  moss::require(!text.empty(), "MOSS target text is required");
+  moss::require(config.reference_sample_rate > 0 && !config.reference_audio.empty() &&
+                config.reference_audio.size() <= size_t(std::numeric_limits<int32_t>::max()),
+                "MOSS voice cloning requires a mono reference and sample rate");
+  std::lock_guard<std::mutex> lock(mutex_);
+
+  std::vector<int> ids;
+  const auto status = tokenizer_.Encode(text, &ids);
+  moss::require(status.ok() && !ids.empty(), "MOSS could not tokenize target text");
+  const auto chunks = moss::ChunkTokens(ids);
+
+  moss::PcmCallback stream;
+  std::vector<float> chunk;
+  if (callback) {
+    stream = [&](const float* pcm, size_t frames) {
+      moss::CopyMono(pcm, frames, chunk);
+      // Duration is only known after the autoregressive stop token.
+      return callback(chunk.data(), static_cast<int32_t>(frames), 0.f) != 0;
+    };
+  }
+  const std::vector<int32_t> pauses(chunks.size()-1, moss::kChunkPauseSamples);
+  const auto seed = moss::Seed(config);
+  const auto pcmWindow = engine_.codecWindow(text);
+  if (!prepared_ || reference_sample_rate_ != config.reference_sample_rate ||
+      reference_audio_ != config.reference_audio) {
+    const auto stereo = moss::PlanarReference(config);
+    auto prepared = engine_.prepareReference(stereo.data(), stereo.size() / 2);
+    auto key = config.reference_audio;
+    prepared_ = std::move(prepared);
+    reference_audio_ = std::move(key);
+    reference_sample_rate_ = config.reference_sample_rate;
+  }
+  const auto output = engine_.synthesizePrepared(*prepared_, chunks, pauses, seed, stream, start, pcmWindow);
+  GeneratedAudio audio;
+  audio.sample_rate = moss::kRate;
+  moss::CopyMono(output.pcm.data(), output.pcm.size() / 2, audio.samples);
+  return audio;
+}
+
+}  // namespace sherpa_onnx
+

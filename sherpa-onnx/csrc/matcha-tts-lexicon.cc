@@ -5,6 +5,8 @@
 #include "sherpa-onnx/csrc/matcha-tts-lexicon.h"
 
 #include <ctype.h>
+#include "sherpa-onnx/csrc/matcha-neon/lexicon.h"
+#include "sherpa-onnx/csrc/neon-tts-load-profile.h"
 
 #include <algorithm>
 #include <fstream>
@@ -130,14 +132,17 @@ class MatchaTtsLexicon::Impl {
       InitTokens(is);
     }
 
-    InitLexicon(lexicon);
+    {transai::matcha_neon::LoadProfile p("lexicon");
+     if(lexicon.size()>4&&lexicon.substr(lexicon.size()-4)==".bin")
+       compiled_=std::make_unique<transai::matcha_neon::Lexicon>(lexicon);
+     else InitLexicon(lexicon);}
 
     if (data_dir.empty()) {
       SHERPA_ONNX_LOGE("Please provide data dir for this model");
       SHERPA_ONNX_EXIT(-1);
     }
 
-    InitEspeak(data_dir);  // See ./piper-phonemize-lexicon.cc
+    {transai::matcha_neon::LoadProfile p("espeak");InitEspeak(data_dir);}  // See ./piper-phonemize-lexicon.cc
   }
 
   template <typename Manager>
@@ -170,19 +175,21 @@ class MatchaTtsLexicon::Impl {
       SHERPA_ONNX_EXIT(-1);
     }
 
-    InitEspeak(data_dir);  // See ./piper-phonemize-lexicon.cc
+    {transai::matcha_neon::LoadProfile p("espeak");InitEspeak(data_dir);}  // See ./piper-phonemize-lexicon.cc
   }
 
   std::vector<TokenIDs> ConvertTextToTokenIds(const std::string &_text) const {
     std::string text = _text;
-    std::vector<std::pair<std::string, std::string>> replace_str_pairs = {
+    static const std::vector<std::pair<std::string, std::string>> replace_str_pairs = {
         {"，", ","}, {"、", ","}, {"；", ";"}, {"：", ","},   {":", ","},
         {"。", "."}, {"？", "?"}, {"！", "!"}, {"\\s+", " "},
     };
-    for (const auto &p : replace_str_pairs) {
-      std::regex re(p.first);
-      text = std::regex_replace(text, re, p.second);
-    }
+    static const auto compiled_replacements = [] {
+      std::vector<std::pair<std::regex, std::string>> compiled;
+      for(const auto& p:replace_str_pairs)compiled.emplace_back(std::regex(p.first),p.second);
+      return compiled;
+    }();
+    for(const auto& p:compiled_replacements)text=std::regex_replace(text,p.first,p.second);
 
     if (debug_) {
       SHERPA_ONNX_LOGE("After replacing punctuations and merging spaces:\n%s",
@@ -260,7 +267,7 @@ class MatchaTtsLexicon::Impl {
     std::vector<TokenIDs> ans;
     std::vector<int64_t> this_sentence;
 
-    PhraseMatcher matcher(&all_words_, words, debug_);
+    PhraseMatcher matcher([this](const std::string& word){return HasWord(word);}, words, debug_);
 
     int32_t blank = token2id_.at(" ");
 
@@ -316,7 +323,8 @@ class MatchaTtsLexicon::Impl {
  private:
   std::vector<int32_t> ConvertWordToIds(const std::string &w) const {
     std::vector<int32_t> ans;
-    if (word2ids_.count(w)) {
+    if(compiled_&&compiled_->Lookup(w,&ans)) {
+    } else if (word2ids_.count(w)) {
       ans = word2ids_.at(w);
     } else if (token2id_.count(w)) {
       ans = {token2id_.at(w)};
@@ -324,7 +332,7 @@ class MatchaTtsLexicon::Impl {
       if (ContainsCJK(w)) {
         std::vector<std::string> words = SplitUtf8(w);
         for (const auto &word : words) {
-          if (word2ids_.count(word)) {
+          if (HasWord(word)) {
             auto ids = ConvertWordToIds(word);
             ans.insert(ans.end(), ids.begin(), ids.end());
           }
@@ -446,6 +454,8 @@ class MatchaTtsLexicon::Impl {
   }
 
  private:
+  std::unique_ptr<transai::matcha_neon::Lexicon> compiled_;
+  bool HasWord(const std::string& word)const{return compiled_?compiled_->Lookup(word):all_words_.count(word)!=0;}
   // lexicon.txt is saved in word2ids_
   std::unordered_map<std::string, std::vector<int32_t>> word2ids_;
   std::unordered_set<std::string> all_words_;

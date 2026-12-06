@@ -295,6 +295,7 @@ struct Runtime{
   auto alpha=tensor(R,1,0,4);
   run("alpha_project",{size_t(R)*64},{64},conv.mem(),weights,off("predictor.cif_output.h",2),off("predictor.cif_output.bias"),alpha.mem(),R);
   auto cif=tensor(R,512,1);
+  // Compatibility mode: the deployed SeACo AOT uses the legacy CIF ABI and does not support token timestamps.
   run("cif",{512},{64},enc.mem(),alpha.mem(),cif.mem(),dims,R,model["predictor_tail"].get<float>());
   auto hidden=decoder(cif,enc,"decoder");auto logits=linear(hidden,"decoder.output_layer");Tensor hw=logits;
   if(use_hw){Tensor mem=embedding;std::vector<Tensor>selected;if(hotcount>50){auto filtered=asf(hidden);mem=filtered.first;selected=std::move(filtered.second);}

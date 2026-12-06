@@ -55,6 +55,7 @@ struct OfflineTtsModelConfig {
 
   void Register(ParseOptions *po);
   bool Validate() const;
+  bool UsesTtsAotPath() const;
 
   std::string ToString() const;
 };

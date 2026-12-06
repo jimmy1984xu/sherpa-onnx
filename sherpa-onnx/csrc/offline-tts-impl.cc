@@ -3,6 +3,11 @@
 // Copyright (c)  2023  Xiaomi Corporation
 
 #include "sherpa-onnx/csrc/offline-tts-impl.h"
+#include "sherpa-onnx/csrc/matcha-neon/session.h"
+#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
+#include "sherpa-onnx/csrc/piper-neon/session.h"
+#include "sherpa-onnx/csrc/piper-neon/impl.h"
+#endif
 
 #include <memory>
 #include <vector>
@@ -40,6 +45,44 @@ std::vector<int64_t> OfflineTtsImpl::AddBlank(const std::vector<int64_t> &x,
 
 std::unique_ptr<OfflineTtsImpl> OfflineTtsImpl::Create(
     const OfflineTtsConfig &config) {
+  if (config.model.UsesTtsAotPath() && config.model.provider != "neon")
+    throw std::invalid_argument("TTS AOT requires provider=neon.");
+#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
+  if (config.model.provider == "neon" && !config.Validate())
+    throw std::invalid_argument("Invalid NEON TTS AOT configuration.");
+  if (config.model.provider == "neon" && !config.model.vits.model.empty()) {
+    const auto path=config.model.vits.model;
+    auto mapped=config;const auto frontend=transai::tts_neon::Frontend(path,false);
+    std::future<std::string> ready;
+    if(!std::filesystem::is_regular_file(frontend+"/.ready"))ready=std::async(std::launch::async,[path]{return transai::tts_neon::Frontend(path);});
+    mapped.model.vits.model=path+"/tts/encoder.ort";
+    mapped.model.vits.tokens=frontend+"/tokens.txt";
+    mapped.model.vits.data_dir=frontend+"/espeak-ng-data";
+    const bool bryce=transai::aot::File::Open(path)->manifest().at("architecture").at("family")=="piper-en-bryce-tts";
+    return std::make_unique<PiperNeonImpl>(mapped,std::move(ready),bryce);
+  }
+  if(config.model.provider=="neon") {
+    auto mapped=config;
+    const auto path=config.model.matcha.acoustic_model;
+    const auto frontend=transai::tts_neon::Frontend(path,false);
+    std::future<std::string> ready;
+    if(!std::filesystem::is_regular_file(frontend+"/.ready"))
+      ready=std::async(std::launch::async,[path]{
+        transai::matcha_neon::LoadProfile profile("frontend-cache");
+        return transai::tts_neon::Frontend(path);
+      });
+    mapped.model.matcha.lexicon=frontend+"/lexicon.bin";
+    mapped.model.matcha.tokens=frontend+"/tokens.txt";
+    mapped.model.matcha.data_dir=frontend+"/espeak-ng-data";
+    mapped.rule_fsts=frontend+"/phone-zh.fst,"+frontend+"/date-zh.fst,"+frontend+"/number-zh.fst";
+    mapped.model.matcha.acoustic_model += "/tts/acoustic.ort";
+    mapped.model.matcha.vocoder=config.model.matcha.acoustic_model+"/tts/vocoder.ort";
+    return std::make_unique<OfflineTtsMatchaImpl>(mapped,std::move(ready));
+  }
+#else
+  if (config.model.provider == "neon")
+    throw std::invalid_argument("NEON TTS is unavailable in this build.");
+#endif
   if (!config.model.vits.model.empty()) {
     return std::make_unique<OfflineTtsVitsImpl>(config);
   } else if (!config.model.matcha.acoustic_model.empty()) {
@@ -65,6 +108,8 @@ std::unique_ptr<OfflineTtsImpl> OfflineTtsImpl::Create(
 template <typename Manager>
 std::unique_ptr<OfflineTtsImpl> OfflineTtsImpl::Create(
     Manager *mgr, const OfflineTtsConfig &config) {
+  if (config.model.provider == "neon" || config.model.UsesTtsAotPath())
+    return Create(config);  // NEON AOT is one filesystem file.
   if (!config.model.vits.model.empty()) {
     return std::make_unique<OfflineTtsVitsImpl>(mgr, config);
   } else if (!config.model.matcha.acoustic_model.empty()) {

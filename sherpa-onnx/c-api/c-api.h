@@ -4834,6 +4834,13 @@ typedef struct SherpaOnnxNeonCpuConfig {
   int32_t num_cpu_cores;
 } SherpaOnnxNeonCpuConfig;
 
+/** AOT voice cloning. Reference audio is supplied via SherpaOnnxGenerationConfig. */
+SHERPA_ONNX_API const SherpaOnnxOfflineTts *SherpaOnnxCreateMossAotTts(
+    const char *model, int32_t num_threads, const SherpaOnnxNeonCpuConfig *cpu);
+SHERPA_ONNX_API const SherpaOnnxOfflineTts *SherpaOnnxCreatePocketAotTts(
+    const char *model, const char *language, int32_t num_threads,
+    const SherpaOnnxNeonCpuConfig *cpu);
+
 SHERPA_ONNX_API const SherpaOnnxNemotronDiarization *
 SherpaOnnxCreateNemotronDiarizationWithCpuConfig(
     const SherpaOnnxNemotronDiarizationConfig *config,

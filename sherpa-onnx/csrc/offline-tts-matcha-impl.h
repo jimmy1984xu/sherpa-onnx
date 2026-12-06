@@ -5,6 +5,8 @@
 #define SHERPA_ONNX_CSRC_OFFLINE_TTS_MATCHA_IMPL_H_
 
 #include <algorithm>
+#include <future>
+#include "sherpa-onnx/csrc/neon-tts-load-profile.h"
 #include <memory>
 #include <string>
 #include <sstream>
@@ -33,7 +35,7 @@ namespace sherpa_onnx {
 
 class OfflineTtsMatchaImpl : public OfflineTtsImpl {
  public:
-  explicit OfflineTtsMatchaImpl(const OfflineTtsConfig &config)
+  explicit OfflineTtsMatchaImpl(const OfflineTtsConfig &config, std::future<std::string> frontend_ready = {})
       : config_(config),
         model_(std::make_unique<OfflineTtsMatchaModel>(config.model)) {
     const auto &meta_data = model_->GetMetaData();
@@ -43,7 +45,7 @@ class OfflineTtsMatchaImpl : public OfflineTtsImpl {
         SHERPA_ONNX_EXIT(-1);
       }
 
-      if (!FileExists(config.model.matcha.vocoder)) {
+      if (config.model.provider!="neon" && !FileExists(config.model.matcha.vocoder)) {
         SHERPA_ONNX_LOGE("Please vocoder '%s' does not exist",
                          config.model.matcha.vocoder.c_str());
         SHERPA_ONNX_EXIT(-1);
@@ -55,7 +57,8 @@ class OfflineTtsMatchaImpl : public OfflineTtsImpl {
           "You don't need to provide vocoder for this model. Ignore it");
     }
 
-    InitFrontend();
+    if(frontend_ready.valid())frontend_ready.get(); // ready before the constructor returns
+    {transai::matcha_neon::LoadProfile p("frontend-total");InitFrontend();}
 
     if (!config.rule_fsts.empty()) {
       std::vector<std::string> files;
@@ -69,6 +72,7 @@ class OfflineTtsMatchaImpl : public OfflineTtsImpl {
           SHERPA_ONNX_LOGE("rule fst: %s", f.c_str());
 #endif
         }
+        transai::matcha_neon::LoadProfile p("fst");
         tn_list_.push_back(std::make_unique<kaldifst::TextNormalizer>(f));
       }
     }
@@ -106,7 +110,8 @@ class OfflineTtsMatchaImpl : public OfflineTtsImpl {
       }
     }
 
-    if (meta_data.sample_rate == 16000 && meta_data.is_zh_en == 1) {
+    if (meta_data.need_vocoder && meta_data.sample_rate == 16000 &&
+        meta_data.is_zh_en == 1) {
       if (!Contains(config.model.matcha.vocoder, "16") &&
           Contains(config.model.matcha.vocoder, "2")) {
         SHERPA_ONNX_LOGE(
