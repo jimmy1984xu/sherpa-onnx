@@ -64,7 +64,8 @@ class PiperNeonImpl : public OfflineTtsImpl {
     if (callback) {
       stream = [&](const float *p, int32_t n, float progress) {
         emitted = true;
-        const auto keep = callback(p, n, (batches_done + progress) / sentences.size());
+        const auto keep = callback(
+            p, n, (batches_done + progress) / sentences.size());
         if (progress >= 1) ++batches_done;
         cancelled = !keep;
         return keep;
@@ -84,7 +85,11 @@ class PiperNeonImpl : public OfflineTtsImpl {
       const std::array<int64_t, 2> shape{1, static_cast<int64_t>(tokens.size())};
       auto tensor = Ort::Value::CreateTensor(
           mem, tokens.data(), tokens.size(), shape.data(), shape.size());
-      auto audio = model_.RunStreaming(std::move(tensor), generation.speed, stream, !emitted);
+      // Silence scaling needs the complete batch. Only the unscaled path can
+      // deliver a prefix before decoding finishes.
+      auto audio = model_.RunStreaming(
+          std::move(tensor), generation.speed,
+          generation.silence_scale == 1 ? stream : nullptr, !emitted);
       const auto *data = audio.GetTensorData<float>();
       const auto count = audio.GetTensorTypeAndShapeInfo().GetElementCount();
       if (generation.silence_scale == 1) {
@@ -95,6 +100,9 @@ class PiperNeonImpl : public OfflineTtsImpl {
         segment.samples.assign(data, data + count);
         segment = segment.ScaleSilence(generation.silence_scale);
         result.samples.insert(result.samples.end(), segment.samples.begin(), segment.samples.end());
+        if (stream) {
+          stream(segment.samples.data(), segment.samples.size(), 1.f);
+        }
       }
     }
     return result;
