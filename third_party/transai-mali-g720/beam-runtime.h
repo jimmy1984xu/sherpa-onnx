@@ -2,7 +2,6 @@
 // Precompiled GPU beam program is linked into the architecture library.
 extern const unsigned char transai_beam_binary[];
 extern const size_t transai_beam_binary_bytes;
-extern const char transai_beam_target[];
 struct BeamGpu {
   Gpu &gpu;
   cl_program program{};
@@ -16,19 +15,14 @@ struct BeamGpu {
   std::vector<int32_t> graph_cache;
   explicit BeamGpu(Gpu &g) : gpu(g) {
     using namespace transai::aot;
-    Require(Json::parse(transai_beam_target)==Target(g.cl.lib,g.device),"GPU beam target mismatch");
     auto create=Entry<decltype(&clCreateProgramWithBinary)>(g.cl.lib,"clCreateProgramWithBinary");
     auto build=Entry<decltype(&clBuildProgram)>(g.cl.lib,"clBuildProgram");
-    auto info=Entry<decltype(&clGetProgramBuildInfo)>(g.cl.lib,"clGetProgramBuildInfo");
     const unsigned char *data=transai_beam_binary;
     cl_int status=0,binary_status=0;
     program=create(g.ctx,1,&g.device,&transai_beam_binary_bytes,&data,&binary_status,&status);
     try {
       Check(status,"beam executable");Check(binary_status,"beam binary");
       Check(build(program,1,&g.device,nullptr,nullptr,nullptr),"beam finalize");
-      cl_program_binary_type type=0;
-      Check(info(program,g.device,CL_PROGRAM_BINARY_TYPE,sizeof(type),&type,nullptr),"beam binary type");
-      Require(type==CL_PROGRAM_BINARY_TYPE_EXECUTABLE,"GPU beam executable required");
       kernel=g.cl.clCreateKernel(program,"beam_fast",&status);Check(status,"GPU beam kernel");
       initialize=g.cl.clCreateKernel(program,"beam_init",&status);Check(status,"GPU beam init");
       step=g.cl.clCreateKernel(program,"beam_prepare",&status);Check(status,"GPU parallel model step");

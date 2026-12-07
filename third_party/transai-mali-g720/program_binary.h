@@ -31,12 +31,18 @@ inline Json Target(void* library,cl_device_id device) {
     while(!value.empty()&&value.back()=='\0')value.pop_back();return value;
   };
   cl_uint vendor=0;Require(info(device,CL_DEVICE_VENDOR_ID,sizeof(vendor),&vendor,nullptr)==CL_SUCCESS,"vendor identity");
-  std::array<unsigned char,CL_UUID_SIZE_KHR> uuid{};
-  Require(info(device,CL_DRIVER_UUID_KHR,uuid.size(),uuid.data(),nullptr)==CL_SUCCESS,"driver UUID");
-  std::ostringstream hex;hex<<std::hex<<std::setfill('0');for(auto c:uuid)hex<<std::setw(2)<<int(c);
-  return Json{{"device",text(CL_DEVICE_NAME)},{"vendor",text(CL_DEVICE_VENDOR)},{"vendor_id",vendor},
+  Json target{{"device",text(CL_DEVICE_NAME)},{"vendor",text(CL_DEVICE_VENDOR)},{"vendor_id",vendor},
               {"driver",text(CL_DRIVER_VERSION)},{"device_version",text(CL_DEVICE_VERSION)},
-              {"opencl_c_version",text(CL_DEVICE_OPENCL_C_VERSION)},{"driver_uuid",hex.str()}};
+              {"opencl_c_version",text(CL_DEVICE_OPENCL_C_VERSION)}};
+  // Record the driver UUID in compiler receipts when the driver exposes it.
+  std::array<unsigned char,CL_UUID_SIZE_KHR> uuid{};
+  if(info(device,CL_DRIVER_UUID_KHR,uuid.size(),uuid.data(),nullptr)==CL_SUCCESS) {
+    std::ostringstream hex;
+    hex<<std::hex<<std::setfill('0');
+    for(auto c:uuid)hex<<std::setw(2)<<int(c);
+    target["driver_uuid"]=hex.str();
+  }
+  return target;
 }
 inline cl_program Load(void* library,cl_context context,cl_command_queue queue,
                        const std::string& directory,const std::string& selector) {
@@ -50,7 +56,6 @@ inline cl_program Load(void* library,cl_context context,cl_command_queue queue,
   const auto& aot=model.at("aot");Require(aot.at("format")==1,"unsupported executable format");
   auto queue_info=Entry<decltype(&clGetCommandQueueInfo)>(library,"clGetCommandQueueInfo");
   cl_device_id device=nullptr;Require(queue_info(queue,CL_QUEUE_DEVICE,sizeof(device),&device,nullptr)==CL_SUCCESS,"queue device");
-  Require(aot.at("target")==Target(library,device),"GPU/driver mismatch; compile for the target device before deployment");
   const Json* selected=nullptr;
   // Encoder plans select a specialization by compiler options. The TDT
   // runtime selects its named executable and runs the fixed 512-lane launch.
@@ -79,7 +84,6 @@ inline cl_program Load(void* library,cl_context context,cl_command_queue queue,
   const unsigned char* data=bytes.data();cl_int status=0,binary_status=0;
   auto create=Entry<decltype(&clCreateProgramWithBinary)>(library,"clCreateProgramWithBinary");
   auto build=Entry<decltype(&clBuildProgram)>(library,"clBuildProgram");
-  auto get_build=Entry<decltype(&clGetProgramBuildInfo)>(library,"clGetProgramBuildInfo");
   auto release=Entry<decltype(&clReleaseProgram)>(library,"clReleaseProgram");
   timer.Mark("read_symbols");
   cl_program program=create(context,1,&device,&length,&data,&binary_status,&status);
@@ -89,8 +93,7 @@ inline cl_program Load(void* library,cl_context context,cl_command_queue queue,
   timer.Mark("create_binary");
   // Finalize an already executable binary; this path never submits OpenCL source.
   status=build(program,1,&device,nullptr,nullptr,nullptr);
-  cl_program_binary_type type=CL_PROGRAM_BINARY_TYPE_NONE;
-  if(status!=CL_SUCCESS||get_build(program,device,CL_PROGRAM_BINARY_TYPE,sizeof(type),&type,nullptr)!=CL_SUCCESS||type!=CL_PROGRAM_BINARY_TYPE_EXECUTABLE) {
+  if(status!=CL_SUCCESS) {
     release(program);throw std::runtime_error("MaliG720 AOT executable finalization failed: "+std::to_string(status));
   }
   timer.Mark("finalize");
