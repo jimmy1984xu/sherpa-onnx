@@ -43,7 +43,6 @@ struct OpenCl {
 #define MOSS_CL(name) decltype(&cl##name) name = Load<decltype(&cl##name)>(driver, "cl" #name)
   MOSS_CL(GetPlatformIDs);
   MOSS_CL(GetDeviceIDs);
-  MOSS_CL(GetDeviceInfo);
   MOSS_CL(CreateContext);
   MOSS_CL(ReleaseContext);
   MOSS_CL(CreateCommandQueueWithProperties);
@@ -80,12 +79,6 @@ class Device {
     cl_int status = CL_SUCCESS;
     Check(cl.GetPlatformIDs(1, &platform, nullptr), "clGetPlatformIDs");
     Check(cl.GetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, 1, &gpu, nullptr), "clGetDeviceIDs");
-    size_t bytes = 0;
-    Check(cl.GetDeviceInfo(gpu, CL_DEVICE_NAME, 0, nullptr, &bytes), "clGetDeviceInfo");
-    std::string name(bytes, '\0');
-    Check(cl.GetDeviceInfo(gpu, CL_DEVICE_NAME, name.size(), name.data(), nullptr), "clGetDeviceInfo");
-    if (name.find("Mali-G720") == std::string::npos) throw std::runtime_error("Expected Mali-G720");
-    std::cerr << name.c_str() << '\n';
     auto created_context = cl.CreateContext(nullptr, 1, &gpu, nullptr, nullptr, &status);
     context = Take(created_context, cl.ReleaseContext, status, "clCreateContext");
     queue = MakeQueue();

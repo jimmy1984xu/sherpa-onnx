@@ -5,7 +5,6 @@
 #include <nlohmann/json.hpp>
 #include "mali_loader.h"
 #include "aot-view.h"
-#include "device_target.h"
 #include "sherpa-onnx/csrc/mali-g720/init-timer.h"
 #include <algorithm>
 #include <chrono>
@@ -32,7 +31,7 @@ struct Runtime{
  void*lib=OpenMali();
 #define API(x) decltype(&::x) x=reinterpret_cast<decltype(&::x)>(dlsym(lib,#x));
  API(clGetPlatformIDs) API(clGetDeviceIDs) API(clGetDeviceInfo) API(clCreateContext)
- API(clCreateCommandQueue) API(clCreateProgramWithBinary) API(clGetProgramInfo) API(clBuildProgram) API(clGetProgramBuildInfo)
+ API(clCreateCommandQueue) API(clCreateProgramWithBinary) API(clBuildProgram)
  API(clCreateKernel) API(clSetKernelArg) API(clEnqueueNDRangeKernel) API(clCreateBuffer)
  API(clEnqueueWriteBuffer) API(clEnqueueFillBuffer) API(clFinish)
  decltype(&::clEnqueueReadBuffer) raw_read=reinterpret_cast<decltype(&::clEnqueueReadBuffer)>(dlsym(lib,"clEnqueueReadBuffer"));
@@ -44,7 +43,7 @@ struct Runtime{
  cl_mem weights=nullptr,dims=nullptr,window=nullptr,melranges=nullptr,tokenbytes=nullptr,tokenoffsets=nullptr;std::shared_ptr<SeacoAot> archive;int max_token_bytes=0;J model,target;std::map<std::string,cl_kernel> kernels;
  std::map<size_t,std::vector<cl_mem>> pool;std::vector<Tensor> seacokv;Tensor embedding;
  bool prepare_only=false;int result_capacity=0;J hotword_key;
- std::string device,driver;int hotcount=0;
+ int hotcount=0;
 #ifdef TRANSAI_SEACO_SCORE_PROBE
  bool capture=false;std::string dumpdir;
 #else
@@ -76,12 +75,9 @@ struct Runtime{
   for(auto&item:model["assets"].items()){auto&a=item.value();size_t off=a["offset"],bytes=a["bytes"];if(off%64||off>weight_size||bytes>weight_size-off)throw std::runtime_error("AOT tensor bounds");}
   if(model["format"]!=2)throw std::runtime_error("Requires format2 with interleaved FP16 MMUL weights");
   cl_platform_id p;check(clGetPlatformIDs(1,&p,nullptr));check(clGetDeviceIDs(p,CL_DEVICE_TYPE_GPU,1,&dev,nullptr));
-  char text[20000];check(clGetDeviceInfo(dev,CL_DEVICE_NAME,sizeof(text),text,nullptr));device=text;
-  if(device.find("Mali-G720")==std::string::npos)throw std::runtime_error("Expected Mali-G720: "+device);
-  check(clGetDeviceInfo(dev,CL_DRIVER_VERSION,sizeof(text),text,nullptr));driver=text;
+  char text[20000];
   check(clGetDeviceInfo(dev,CL_DEVICE_EXTENSIONS,sizeof(text),text,nullptr));
   if(!strstr(text,"cl_arm_matrix_multiply"))throw std::runtime_error("MMUL extension unavailable");
-  if(SeacoDeviceTarget(lib,dev)!=target.at("device"))throw std::runtime_error("AOT GPU/driver identity mismatch");
   cl_int e;ctx=clCreateContext(nullptr,1,&dev,nullptr,nullptr,&e);check(e);queue=clCreateCommandQueue(ctx,dev,0,&e);check(e);
 #define EXT(field,type,name) field=reinterpret_cast<type>(clGetExtensionFunctionAddressForPlatform(p,name));if(!field)throw std::runtime_error(name);
   EXT(cbcreate,clCreateCommandBufferKHR_fn,"clCreateCommandBufferKHR")
@@ -94,8 +90,6 @@ struct Runtime{
   auto executable=archive->view("seaco/program.clbin");const auto*data=reinterpret_cast<const unsigned char*>(executable.data());size_t binary_size=executable.size();cl_int binary_status;
   program=clCreateProgramWithBinary(ctx,1,&dev,&binary_size,&data,&binary_status,&e);check(e);check(binary_status);
   check(clBuildProgram(program,1,&dev,nullptr,nullptr,nullptr));
-  cl_program_binary_type binary_type;check(clGetProgramBuildInfo(program,dev,CL_PROGRAM_BINARY_TYPE,sizeof(binary_type),&binary_type,nullptr));
-  if(binary_type!=CL_PROGRAM_BINARY_TYPE_EXECUTABLE)throw std::runtime_error("AOT executable required");
   for (const char *name : {"quant_encoder_qkv", "encoder_residual_qnorm"}) {
     cl_int status=CL_SUCCESS;
     auto kernel=clCreateKernel(program,name,&status);
@@ -110,7 +104,7 @@ struct Runtime{
   std::vector<char>tb;std::vector<int>to{0};for(auto&t:model["tokens"]){auto v=t.get<std::string>();max_token_bytes=std::max(max_token_bytes,int(v.size()));tb.insert(tb.end(),v.begin(),v.end());to.push_back(tb.size());}tokenbytes=buffer(tb.size(),tb.data());tokenoffsets=buffer(to.size()*4,to.data());
   check(clFinish(queue));archive.reset();
   timer.Mark("weights_upload");
-  std::cerr<<"GPU "<<device<<" driver "<<driver<<" weights="<<w.size()<<"\n";
+  std::cerr<<"GPU weights="<<w.size()<<"\n";
  }
  ~Runtime(){for(auto&[n,c]:cache)for(auto cb:c.commands)cbrelease(cb);cache.clear();seacokv.clear();embedding={};for(auto&[n,k]:kernels)clReleaseKernel(k);for(auto&[n,v]:pool)for(auto b:v)clReleaseMemObject(b);
   if(melranges)clReleaseMemObject(melranges);if(tokenbytes)clReleaseMemObject(tokenbytes);if(tokenoffsets)clReleaseMemObject(tokenoffsets);if(window)clReleaseMemObject(window);if(weights)clReleaseMemObject(weights);if(dims)clReleaseMemObject(dims);

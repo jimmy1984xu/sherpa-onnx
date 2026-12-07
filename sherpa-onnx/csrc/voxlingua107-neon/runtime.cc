@@ -23,9 +23,14 @@ struct Runtime::Impl {
                                    {"classes", 107}, {"embedding_dim", 256}};
     if (architecture.at("family") != "voxlingua107" ||
         architecture.at("version") != 1 || architecture.at("precision") != "w8a8-fp32" ||
-        aot.at("format") != 1 || !aot.at("programs").empty() || aot.at("target") != target ||
+        aot.at("format") != 1 || !aot.at("programs").empty() ||
         file->Asset("language/model.onnx").bytes > 256 * 1024 * 1024) {
       throw std::runtime_error("Expected a VoxLingua107 NEON v1.0 AOT");
+    }
+    const auto &target_fields = aot.at("target");
+    for (const auto &field : target.items()) {
+      if (target_fields.at(field.key()) != field.value())
+        throw std::runtime_error("Invalid VoxLingua107 NEON target field: " + field.key());
     }
     const auto language_map = nlohmann::json::parse(file->Text("language/lang_map.json"));
     if (language_map.size() != codes.size()) {
