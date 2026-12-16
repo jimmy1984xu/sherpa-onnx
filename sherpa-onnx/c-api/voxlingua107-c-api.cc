@@ -93,14 +93,8 @@ const SherpaOnnxVoxLingua107 *SherpaOnnxCreateVoxLingua107WithCpuConfig(
       return static_cast<const SherpaOnnxVoxLingua107 *>(handle);
     }
 #endif
-    if (!config->lang_map || !*config->lang_map) {
-      delete handle;
-      return static_cast<const SherpaOnnxVoxLingua107 *>(nullptr);
-    }
-    handle->backend = VoxLinguaBackend::kCpu;
-    handle->cpu = std::make_unique<transai::voxlingua107::cpu::Runtime>(
-        config->model, config->lang_map, threads);
-    return static_cast<const SherpaOnnxVoxLingua107 *>(handle);
+    delete handle;
+    return static_cast<const SherpaOnnxVoxLingua107 *>(nullptr);
   });
 }
 
