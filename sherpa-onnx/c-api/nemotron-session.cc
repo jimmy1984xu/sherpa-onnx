@@ -96,7 +96,9 @@ int32_t SherpaOnnxNemotronSessionAcceptWaveform(
         const float v = std::clamp(f, -1.f, 32767.f / 32768.f);
         return static_cast<int16_t>(std::lround(v * 32768.f));
       });
-      session->rttm = session->neon->ProcessSegment(session->pcm.data(), n, offset);
+      transai::nemotron::NeonTimelineView view;
+      if (!session->neon->AcceptWaveform(session->pcm.data(), n, offset, &view)) return -1;
+      session->rttm = view.rttm;
       *out = {offset, n / 160, 8, nullptr, session->rttm.c_str()};
       return 1;
     }
