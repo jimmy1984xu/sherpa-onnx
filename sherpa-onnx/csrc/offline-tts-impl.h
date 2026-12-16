@@ -18,6 +18,12 @@ namespace sherpa_onnx {
 class OfflineTtsImpl {
  public:
   virtual ~OfflineTtsImpl() = default;
+  virtual std::vector<uint8_t> PrepareVoiceReference(const GenerationConfig&, bool) {
+    throw std::invalid_argument("Voice reference preparation is unavailable");
+  }
+  virtual void LoadVoiceReference(const std::vector<uint8_t>&) {
+    throw std::invalid_argument("Voice reference loading is unavailable");
+  }
 
   static std::unique_ptr<OfflineTtsImpl> Create(const OfflineTtsConfig &config);
 
