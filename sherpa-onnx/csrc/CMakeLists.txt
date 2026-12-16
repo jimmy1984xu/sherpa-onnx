@@ -419,7 +419,9 @@ if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
       pocket-tts-aot.cc pocket-neon/offline-tts-pocket-neon.cc)
     set_source_files_properties(moss-neon/neon_ops.cc moss-neon/offline-tts-moss-impl.cc
       moss-tts-aot.cc pocket-tts-aot.cc pocket-neon/offline-tts-pocket-neon.cc
-      PROPERTIES INCLUDE_DIRECTORIES "${titanet_kai};${titanet_matmul}")
+      PROPERTIES
+      COMPILE_OPTIONS "-O3;-march=armv8.6-a+fp16fml+dotprod+i8mm;-mtune=cortex-a720;-fno-lto"
+      INCLUDE_DIRECTORIES "${titanet_kai};${titanet_matmul}")
   endif()
   target_sources(sherpa-onnx-core PRIVATE ${neon_bf16_kernels} ${neon_bf16_sources}
     nemotron-neon/runtime.cc voxlingua107-neon/runtime.cc voxlingua107-neon/neon-ops.cc)
