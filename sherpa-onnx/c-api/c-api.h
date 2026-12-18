@@ -1935,7 +1935,7 @@ typedef struct SherpaOnnxVadModelConfig {
   SherpaOnnxSileroVadModelConfig silero_vad;
   /** Input sample rate expected by the detector, usually 16000. */
   int32_t sample_rate;
-  /** Number of backend threads. */
+  /** Number of backend threads. Silero NEON accepts 1–8; 0 uses one. */
   int32_t num_threads;
   /** Execution provider, for example "cpu" or "cuda". */
   const char *provider;
@@ -2406,7 +2406,7 @@ typedef struct SherpaOnnxOfflineTtsSupertonicModelConfig {
 typedef struct SherpaOnnxOfflineTtsModelConfig {
   /** VITS configuration. */
   SherpaOnnxOfflineTtsVitsModelConfig vits;
-  /** Number of backend threads. */
+  /** Number of backend threads. Matcha and Piper NEON accept 1–8; 0 uses one. */
   int32_t num_threads;
   /** Non-zero to print debug information. */
   int32_t debug;
@@ -3080,7 +3080,7 @@ SHERPA_ONNX_API void SherpaOnnxDestroySpokenLanguageIdentificationResult(
 typedef struct SherpaOnnxSpeakerEmbeddingExtractorConfig {
   /** Speaker embedding model file. */
   const char *model;
-  /** Number of inference threads. */
+  /** Number of inference threads. TitaNet NEON accepts 1–8; 0 uses one. */
   int32_t num_threads;
   /** Non-zero to print debug information. */
   int32_t debug;
@@ -3576,7 +3576,7 @@ SHERPA_ONNX_API void SherpaOnnxAudioTaggingFreeResults(
 typedef struct SherpaOnnxOfflinePunctuationModelConfig {
   /** Offline punctuation model file. */
   const char *ct_transformer;
-  /** Number of inference threads. */
+  /** Number of inference threads. CT-Transformer NEON accepts 1–8; 0 uses one. */
   int32_t num_threads;
   /** Non-zero to print debug information. */
   int32_t debug;
@@ -4764,51 +4764,22 @@ typedef struct SherpaOnnxNemotronDiarizationConfig {
 
 SHERPA_ONNX_API void SherpaOnnxDestroyNemotronDiarization(
     const SherpaOnnxNemotronDiarization *diarizer);
+
+/** Process a complete 16 kHz mono PCM16 recording and return its RTTM.
+ *  The recording ID may contain ASCII letters, digits, dots, hyphens and
+ *  underscores. Free the returned text with the matching destroy function.
+ *  Returns NULL on failure. */
 SHERPA_ONNX_API const char *SherpaOnnxNemotronDiarizationProcess(
     const SherpaOnnxNemotronDiarization *diarizer, const int16_t *samples,
     int32_t n, const char *recording_id);
 SHERPA_ONNX_API void SherpaOnnxDestroyNemotronDiarizationResult(const char *rttm);
 
-/** Stateful Nemotron CPU (ORT) segmentation session for multi-chunk VAD feeding. */
-typedef struct SherpaOnnxNemotronSession SherpaOnnxNemotronSession;
-
-typedef struct SherpaOnnxNemotronSessionConfig {
-  /** NULL 或 "cpu"：ORT 四文件；**"neon"**：使用 model AOT 目录。 */
-  const char *provider;
-  /** inferenceMode=neon 时的 AOT 模型根目录。 */
-  const char *model;
-  const char *embed_onnx;
-  const char *step_onnx;
-  const char *mel_filters;
-  const char *silence_embeds;
-  int32_t num_threads;
-} SherpaOnnxNemotronSessionConfig;
-
-typedef struct SherpaOnnxNemotronTimelineView {
-  int32_t frame_count;
-  int32_t num_speakers;
-  const float *timeline;
-  /** NEON Session：段内 RTTM，直到下次 AcceptWaveform 前有效；CPU 路径为 NULL。 */
-  const char *rttm;
-} SherpaOnnxNemotronTimelineView;
-
-SHERPA_ONNX_API SherpaOnnxNemotronSession *SherpaOnnxCreateNemotronSession(
-    const SherpaOnnxNemotronSessionConfig *config);
-SHERPA_ONNX_API void SherpaOnnxDestroyNemotronSession(
-    const SherpaOnnxNemotronSession *session);
-SHERPA_ONNX_API void SherpaOnnxNemotronSessionResetContinuity(
-    const SherpaOnnxNemotronSession *session);
-/** @return 1 on success, 0 if no frames, -1 on error. timeline valid until next accept. */
-SHERPA_ONNX_API int32_t SherpaOnnxNemotronSessionAcceptWaveform(
-    const SherpaOnnxNemotronSession *session, const float *samples, int32_t n,
-    int64_t offset_samples, SherpaOnnxNemotronTimelineView *out);
-
-/** VoxLingua107 language identifier (provider=cpu: ONNX+log map; provider=neon: Android arm64 AOT). */
+/** Android arm64 VoxLingua107 NEON AOT language identifier. */
 typedef struct SherpaOnnxVoxLingua107 SherpaOnnxVoxLingua107;
 
 typedef struct SherpaOnnxVoxLingua107Result {
   int32_t language_id;
-  const char *language;
+  const char *language;  /**< Owned by this result. */
   float probability;
   float log_probabilities[107];
   float embedding[256];
@@ -4816,39 +4787,142 @@ typedef struct SherpaOnnxVoxLingua107Result {
 
 typedef struct SherpaOnnxVoxLingua107Config {
   const char *model;
-  const char *lang_map;
-  const char *provider;
-  int32_t num_threads;
+  const char *provider;  /**< Must be "neon". */
+  int32_t num_threads;   /**< 1–8 inference threads. 0 uses one thread. */
 } SherpaOnnxVoxLingua107Config;
 
 SHERPA_ONNX_API void SherpaOnnxDestroyVoxLingua107(
     const SherpaOnnxVoxLingua107 *identifier);
-SHERPA_ONNX_API const SherpaOnnxVoxLingua107Result *
-SherpaOnnxVoxLingua107Compute(const SherpaOnnxVoxLingua107 *identifier,
-                              const float *samples, int32_t n);
+
+/** Identify language from 16 kHz mono float samples in [-1, 1].
+ *  Free the result with the matching destroy function. Returns NULL on failure. */
+SHERPA_ONNX_API const SherpaOnnxVoxLingua107Result *SherpaOnnxVoxLingua107Compute(
+    const SherpaOnnxVoxLingua107 *identifier, const float *samples, int32_t n);
 SHERPA_ONNX_API void SherpaOnnxDestroyVoxLingua107Result(
     const SherpaOnnxVoxLingua107Result *result);
 
+/** Optional Android arm64 CPU placement for the NEON backend.
+ * An absent or empty list leaves the caller and ORT workers to the OS
+ * scheduler. CPU indices are zero-based. A valid list has one distinct,
+ * available CPU for each effective model thread (num_threads=0 means 1).
+ * The first CPU is used by the caller during inference, and the remaining
+ * CPUs are assigned to the ORT workers in order. An invalid or disallowed
+ * list selects automatic scheduling for the entire model. The list is read
+ * only during creation. The caller's original affinity is restored after
+ * each inference call. CPU and other providers use their usual scheduling. */
 typedef struct SherpaOnnxNeonCpuConfig {
   const int32_t *cpu_cores;
   int32_t num_cpu_cores;
 } SherpaOnnxNeonCpuConfig;
 
-/** AOT voice cloning. Reference audio is supplied via SherpaOnnxGenerationConfig. */
+SHERPA_ONNX_API const SherpaOnnxVoiceActivityDetector *
+SherpaOnnxCreateVoiceActivityDetectorWithCpuConfig(
+    const SherpaOnnxVadModelConfig *config, float buffer_size_in_seconds,
+    const SherpaOnnxNeonCpuConfig *cpu);
+SHERPA_ONNX_API const SherpaOnnxSpeakerEmbeddingExtractor *
+SherpaOnnxCreateSpeakerEmbeddingExtractorWithCpuConfig(
+    const SherpaOnnxSpeakerEmbeddingExtractorConfig *config,
+    const SherpaOnnxNeonCpuConfig *cpu);
+SHERPA_ONNX_API const SherpaOnnxOfflinePunctuation *
+SherpaOnnxCreateOfflinePunctuationWithCpuConfig(
+    const SherpaOnnxOfflinePunctuationConfig *config,
+    const SherpaOnnxNeonCpuConfig *cpu);
+SHERPA_ONNX_API const SherpaOnnxOfflineTts *
+SherpaOnnxCreateOfflineTtsWithCpuConfig(const SherpaOnnxOfflineTtsConfig *config,
+                                     const SherpaOnnxNeonCpuConfig *cpu);
+/** Create MOSS voice cloning from one AOT. The manifest selects NEON or MaliG720.
+ * 0 uses one thread. NEON accepts 1–8 and an optional ordered core list.
+ * Generate with SherpaOnnxOfflineTtsGenerateWithConfig and mono reference PCM.
+ */
 SHERPA_ONNX_API const SherpaOnnxOfflineTts *SherpaOnnxCreateMossAotTts(
     const char *model, int32_t num_threads, const SherpaOnnxNeonCpuConfig *cpu);
-SHERPA_ONNX_API const SherpaOnnxOfflineTts *SherpaOnnxCreatePocketAotTts(
-    const char *model, const char *language, int32_t num_threads,
-    const SherpaOnnxNeonCpuConfig *cpu);
-
 SHERPA_ONNX_API const SherpaOnnxNemotronDiarization *
 SherpaOnnxCreateNemotronDiarizationWithCpuConfig(
     const SherpaOnnxNemotronDiarizationConfig *config,
     const SherpaOnnxNeonCpuConfig *cpu);
-SHERPA_ONNX_API const SherpaOnnxVoxLingua107 *
-SherpaOnnxCreateVoxLingua107WithCpuConfig(
-    const SherpaOnnxVoxLingua107Config *config,
+
+/** Create a 24 kHz Pocket TTS AOT with language "en" or "es".
+ * NEON uses 1–8 threads (0 selects 1) and NULL for automatic core placement.
+ * MaliG720 uses no CPU model threads. Generate with reference PCM.
+ */
+SHERPA_ONNX_API const SherpaOnnxOfflineTts *SherpaOnnxCreatePocketAotTts(
+    const char *model, const char *language, int32_t num_threads,
     const SherpaOnnxNeonCpuConfig *cpu);
+
+/** Bind exactly one mono PCM16 WAV or .tavref file to an instance. Pass NULL
+ * for the unused path. Subsequent GenerateWithConfig calls omit reference PCM.
+ * Create a new instance to change the voice. Returns NULL on error.
+ */
+SHERPA_ONNX_API const SherpaOnnxOfflineTts *
+SherpaOnnxCreateMossAotTtsWithReference(
+    const char *model, int32_t num_threads, const SherpaOnnxNeonCpuConfig *cpu,
+    const char *reference_wav, const char *reference_vector);
+SHERPA_ONNX_API const SherpaOnnxOfflineTts *
+SherpaOnnxCreatePocketAotTtsWithReference(
+    const char *model, const char *language, int32_t num_threads,
+    const SherpaOnnxNeonCpuConfig *cpu, const char *reference_wav,
+    const char *reference_vector);
+
+/** Export the encoded voice to a new .tavref file. Use NULL for MOSS language
+ * and "en" or "es" for Pocket. A vector is tied to its AOT and Pocket language.
+ * Returns 1 on success and 0 on error.
+ */
+SHERPA_ONNX_API int32_t SherpaOnnxExportAotTtsReference(
+    const char *model, const char *language, const char *reference_wav,
+    const char *output_vector, int32_t num_threads,
+    const SherpaOnnxNeonCpuConfig *cpu);
+SHERPA_ONNX_API const SherpaOnnxVoxLingua107 *
+SherpaOnnxCreateVoxLingua107WithCpuConfig(const SherpaOnnxVoxLingua107Config *config,
+                                       const SherpaOnnxNeonCpuConfig *cpu);
+
+/** Per-recording Nemotron session. Calls on one session must be serialized. */
+typedef struct SherpaOnnxNemotronSession SherpaOnnxNemotronSession;
+
+typedef struct SherpaOnnxNemotronSessionCpuConfig {
+  const char *embed_onnx;
+  const char *step_onnx;
+  const char *mel_filters;
+  const char *silence_embeds;
+  int32_t num_threads;  /**< 0 selects one thread. */
+} SherpaOnnxNemotronSessionCpuConfig;
+
+typedef struct SherpaOnnxNemotronSessionResult {
+  int64_t offset_samples;  /**< Absolute input sample offset at 16 kHz. */
+  int32_t frame_count;     /**< Number of 10 ms frames processed. */
+  int32_t num_speakers;    /**< Number of speaker slots. */
+  const float *timeline;   /**< CPU: frame-major probabilities, NEON: NULL. */
+  const char *rttm;         /**< NEON: RTTM relative to offset, CPU: NULL. */
+} SherpaOnnxNemotronSessionResult;
+
+SHERPA_ONNX_API SherpaOnnxNemotronSession *SherpaOnnxCreateNemotronSessionCpu(
+    const SherpaOnnxNemotronSessionCpuConfig *config);
+SHERPA_ONNX_API SherpaOnnxNemotronSession *SherpaOnnxCreateNemotronSessionNeon(
+    const SherpaOnnxNemotronDiarizationConfig *config,
+    const SherpaOnnxNeonCpuConfig *cpu);
+SHERPA_ONNX_API void SherpaOnnxDestroyNemotronSession(
+    const SherpaOnnxNemotronSession *session);
+SHERPA_ONNX_API void SherpaOnnxNemotronSessionResetContinuity(
+    SherpaOnnxNemotronSession *session);
+/**
+ * Accept 16 kHz mono normalized PCM. Results are borrowed until another
+ * accept, reset or destruction. Returns 1 for processed frames, 0 for an
+ * input shorter than one frame and -1 for invalid input or failed inference.
+ * The session inserts silence for forward gaps up to three seconds and
+ * resets continuity for longer gaps or overlapping offsets.
+ */
+SHERPA_ONNX_API int32_t SherpaOnnxNemotronSessionAcceptWaveform(
+    SherpaOnnxNemotronSession *session, const float *samples, int32_t n,
+    int64_t offset_samples, SherpaOnnxNemotronSessionResult *out);
+
+/** CPU ONNX and label map. The Android NEON config has its own ABI. */
+typedef struct SherpaOnnxVoxLingua107CpuConfig {
+  const char *model;
+  const char *lang_map;
+  int32_t num_threads;  /**< 0 selects one thread. */
+} SherpaOnnxVoxLingua107CpuConfig;
+
+SHERPA_ONNX_API const SherpaOnnxVoxLingua107 *SherpaOnnxCreateVoxLingua107Cpu(
+    const SherpaOnnxVoxLingua107CpuConfig *config);
 
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop

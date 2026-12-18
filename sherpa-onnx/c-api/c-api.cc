@@ -26,6 +26,10 @@
 #include "sherpa-onnx/csrc/file-utils.h"
 #include "sherpa-onnx/csrc/keyword-spotter.h"
 #include "sherpa-onnx/csrc/macros.h"
+#include "sherpa-onnx/csrc/neon-cpu-affinity.h"
+#include "sherpa-onnx/csrc/moss-tts-aot.h"
+#include "sherpa-onnx/csrc/pocket-tts-aot.h"
+#include "sherpa-onnx/csrc/neon-threads.h"
 #include "sherpa-onnx/csrc/offline-punctuation.h"
 #include "sherpa-onnx/csrc/offline-recognizer.h"
 #include "sherpa-onnx/csrc/offline-source-separation.h"
@@ -40,15 +44,14 @@
 #include "sherpa-onnx/csrc/text-utils.h"
 #include "sherpa-onnx/csrc/version.h"
 #include "sherpa-onnx/csrc/voice-activity-detector.h"
+#include "sherpa-onnx/csrc/voice-reference.h"
 #include "sherpa-onnx/csrc/wave-reader.h"
 #include "sherpa-onnx/csrc/wave-writer.h"
 
 #if SHERPA_ONNX_ENABLE_TTS == 1
 #include "sherpa-onnx/csrc/offline-tts.h"
-#include "sherpa-onnx/csrc/neon-cpu-affinity.h"
 #ifdef SHERPA_ONNX_ENABLE_MOSS_NEON
-#include "sherpa-onnx/csrc/moss-tts-aot.h"
-#include "sherpa-onnx/csrc/pocket-tts-aot.h"
+#include "sherpa-onnx/csrc/mali-g720/aot-file.h"
 #endif
 #endif
 
@@ -91,6 +94,28 @@ struct SherpaOnnxDisplay {
 };
 
 #define SHERPA_ONNX_OR(x, y) (x ? x : y)
+
+using sherpa_onnx::neon::CpuAffinity;
+using sherpa_onnx::neon::ScopedCpuAffinityRequest;
+using sherpa_onnx::neon::ScopedInferenceCore;
+
+static CpuAffinity GetNeonCpuAffinity(const SherpaOnnxNeonCpuConfig *cpu,
+                                     const std::string &provider,
+                                     int32_t num_threads) {
+  return cpu && provider == "neon"
+             ? CpuAffinity::Resolve(cpu->cpu_cores, cpu->num_cpu_cores, num_threads)
+             : CpuAffinity{};
+}
+
+static bool CheckNeonNumThreads(const std::string &provider,
+                                int32_t num_threads) {
+  if (provider != "neon" || sherpa_onnx::neon::ValidNumThreads(num_threads)) {
+    return true;
+  }
+  SHERPA_ONNX_LOGE("NEON num_threads must be between 0 and 8. Given %d",
+                  num_threads);
+  return false;
+}
 
 static sherpa_onnx::FastClusteringConfig GetFastClusteringConfig(
     const SherpaOnnxFastClusteringConfig *config) {
@@ -1401,6 +1426,7 @@ void SherpaOnnxCircularBufferReset(const SherpaOnnxCircularBuffer *buffer) {
 
 struct SherpaOnnxVoiceActivityDetector {
   std::unique_ptr<sherpa_onnx::VoiceActivityDetector> impl;
+  CpuAffinity affinity;
 };
 
 static sherpa_onnx::VadModelConfig GetVadModelConfig(
@@ -1462,6 +1488,14 @@ static sherpa_onnx::VadModelConfig GetVadModelConfig(
 
 const SherpaOnnxVoiceActivityDetector *SherpaOnnxCreateVoiceActivityDetector(
     const SherpaOnnxVadModelConfig *config, float buffer_size_in_seconds) {
+  return SherpaOnnxCreateVoiceActivityDetectorWithCpuConfig(
+      config, buffer_size_in_seconds, nullptr);
+}
+
+const SherpaOnnxVoiceActivityDetector *
+SherpaOnnxCreateVoiceActivityDetectorWithCpuConfig(
+    const SherpaOnnxVadModelConfig *config, float buffer_size_in_seconds,
+    const SherpaOnnxNeonCpuConfig *cpu) {
   if (!config) {
     SHERPA_ONNX_LOGE("vad config is nullptr");
     return nullptr;
@@ -1469,15 +1503,19 @@ const SherpaOnnxVoiceActivityDetector *SherpaOnnxCreateVoiceActivityDetector(
 
   auto vad_config = GetVadModelConfig(config);
 
-  if (!vad_config.Validate()) {
+  if (!CheckNeonNumThreads(vad_config.provider, vad_config.num_threads) ||
+      !vad_config.Validate()) {
     SHERPA_ONNX_LOGE("Errors in config");
     return nullptr;
   }
 
   try {
     auto p = std::make_unique<SherpaOnnxVoiceActivityDetector>();
+    p->affinity = GetNeonCpuAffinity(cpu, vad_config.provider, vad_config.num_threads);
+    ScopedCpuAffinityRequest placement(p->affinity);
     p->impl = std::make_unique<sherpa_onnx::VoiceActivityDetector>(
         vad_config, buffer_size_in_seconds);
+    placement.ApplyWorkers();
     return p.release();
   } catch (const std::exception &e) {
     if (vad_config.provider != "neon") {
@@ -1506,6 +1544,7 @@ void SherpaOnnxVoiceActivityDetectorAcceptWaveform(
     return;
   }
 
+  const ScopedInferenceCore affinity(p->affinity);
   p->impl->AcceptWaveform(samples, n);
 }
 
@@ -1621,22 +1660,11 @@ void SherpaOnnxVoiceActivityDetectorFlush(
     return;
   }
 
+  const ScopedInferenceCore affinity(p->affinity);
   p->impl->Flush();
 }
 
 #if SHERPA_ONNX_ENABLE_TTS == 1
-using sherpa_onnx::neon::CpuAffinity;
-using sherpa_onnx::neon::ScopedCpuAffinityRequest;
-using sherpa_onnx::neon::ScopedInferenceCore;
-
-static CpuAffinity GetNeonCpuAffinity(const SherpaOnnxNeonCpuConfig *cpu,
-                                     const std::string &provider,
-                                     int32_t num_threads) {
-  return cpu && provider == "neon"
-             ? CpuAffinity::Resolve(cpu->cpu_cores, cpu->num_cpu_cores, num_threads)
-             : CpuAffinity{};
-}
-
 struct SherpaOnnxOfflineTts {
   std::unique_ptr<sherpa_onnx::OfflineTts> impl;
   CpuAffinity affinity;
@@ -1789,17 +1817,7 @@ static sherpa_onnx::OfflineTtsConfig GetOfflineTtsConfig(
 
 const SherpaOnnxOfflineTts *SherpaOnnxCreateOfflineTts(
     const SherpaOnnxOfflineTtsConfig *config) {
-  if (!config) return nullptr;
-  try {
-    auto tts_config = GetOfflineTtsConfig(config);
-    if (!tts_config.Validate()) return nullptr;
-    auto tts = std::make_unique<SherpaOnnxOfflineTts>();
-    tts->impl = std::make_unique<sherpa_onnx::OfflineTts>(tts_config);
-    return tts.release();
-  } catch (const std::exception &e) {
-    SHERPA_ONNX_LOGE("%s", e.what());
-    return nullptr;
-  }
+  return SherpaOnnxCreateOfflineTtsWithCpuConfig(config, nullptr);
 }
 
 const SherpaOnnxOfflineTts *SherpaOnnxCreateMossAotTts(
@@ -1844,6 +1862,124 @@ const SherpaOnnxOfflineTts *SherpaOnnxCreatePocketAotTts(
   return nullptr;
 }
 
+static std::string VoiceReferenceIdentity(const char *model, const char *language) {
+#ifdef SHERPA_ONNX_ENABLE_MOSS_NEON
+  if (!model || !*model) throw std::invalid_argument("An AOT path is required");
+  const auto file = transai::aot::File::Open(model);
+  const auto& manifest = file->manifest();
+  return nlohmann::json::array({manifest.at("architecture"),
+      manifest.at("aot").at("provider"), language ? language : "",
+      manifest.at("assets")}).dump();
+#else
+  throw std::runtime_error("AOT voice references are unavailable in this build");
+#endif
+}
+
+static sherpa_onnx::GenerationConfig ReadVoiceReferenceWave(const char *path) {
+  if (!path || !*path) throw std::invalid_argument("A reference WAV path is required");
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (file.tellg() <= 0 || file.tellg() > 24 * 1024 * 1024)
+    throw std::invalid_argument("Invalid reference WAV size");
+  file.seekg(0);
+  sherpa_onnx::GenerationConfig config;
+  bool ok = false;
+  auto channels = sherpa_onnx::ReadWaveMultiChannel(file, &config.reference_sample_rate, &ok);
+  if (!ok || channels.size() != 1 || config.reference_sample_rate < 1000 ||
+      config.reference_sample_rate > 384000 || channels.front().empty() ||
+      channels.front().size() > size_t(config.reference_sample_rate) * 30 ||
+      !sherpa_onnx::voice_reference::Finite(channels.front()))
+    throw std::invalid_argument("Expected a finite mono reference WAV of at most 30 seconds");
+  config.reference_audio = std::move(channels.front());
+  return config;
+}
+
+static const SherpaOnnxOfflineTts *CreateAotTtsWithReference(
+    const char *model, const char *language, int32_t num_threads,
+    const SherpaOnnxNeonCpuConfig *cpu, const char *wav, const char *vector) {
+  try {
+    const bool from_wav = wav && *wav;
+    const bool from_vector = vector && *vector;
+    if (from_wav == from_vector)
+      throw std::invalid_argument("Specify exactly one voice reference WAV or vector");
+    sherpa_onnx::voice_reference::Bytes payload;
+    if (from_vector)
+      payload = sherpa_onnx::voice_reference::Load(vector, VoiceReferenceIdentity(model, language));
+    using Tts = std::unique_ptr<const SherpaOnnxOfflineTts, decltype(&SherpaOnnxDestroyOfflineTts)>;
+    Tts tts(language ? SherpaOnnxCreatePocketAotTts(model, language, num_threads, cpu)
+                     : SherpaOnnxCreateMossAotTts(model, num_threads, cpu),
+            SherpaOnnxDestroyOfflineTts);
+    if (!tts) return nullptr;
+    const ScopedInferenceCore placement(tts->affinity);
+    if (from_wav) {
+      tts->impl->PrepareVoiceReference(ReadVoiceReferenceWave(wav), false);
+    } else {
+      tts->impl->LoadVoiceReference(payload);
+    }
+    return tts.release();
+  } catch (const std::exception &e) {
+    SHERPA_ONNX_LOGE("%s", e.what());
+    return nullptr;
+  }
+}
+
+const SherpaOnnxOfflineTts *SherpaOnnxCreateMossAotTtsWithReference(
+    const char *model, int32_t num_threads, const SherpaOnnxNeonCpuConfig *cpu,
+    const char *wav, const char *vector) {
+  return CreateAotTtsWithReference(model, nullptr, num_threads, cpu, wav, vector);
+}
+
+const SherpaOnnxOfflineTts *SherpaOnnxCreatePocketAotTtsWithReference(
+    const char *model, const char *language, int32_t num_threads,
+    const SherpaOnnxNeonCpuConfig *cpu, const char *wav, const char *vector) {
+  if (!language) return nullptr;
+  return CreateAotTtsWithReference(model, language, num_threads, cpu, wav, vector);
+}
+
+int32_t SherpaOnnxExportAotTtsReference(
+    const char *model, const char *language, const char *wav, const char *output,
+    int32_t num_threads, const SherpaOnnxNeonCpuConfig *cpu) {
+  try {
+    using Tts = std::unique_ptr<const SherpaOnnxOfflineTts, decltype(&SherpaOnnxDestroyOfflineTts)>;
+    Tts tts(language ? SherpaOnnxCreatePocketAotTts(model, language, num_threads, cpu)
+                     : SherpaOnnxCreateMossAotTts(model, num_threads, cpu),
+            SherpaOnnxDestroyOfflineTts);
+    if (!tts) return 0;
+    const ScopedInferenceCore placement(tts->affinity);
+    const auto config = ReadVoiceReferenceWave(wav);
+    const auto bytes = tts->impl->PrepareVoiceReference(config, true);
+    sherpa_onnx::voice_reference::Save(output, VoiceReferenceIdentity(model, language), bytes);
+    return 1;
+  } catch (const std::exception &e) {
+    SHERPA_ONNX_LOGE("%s", e.what());
+    return 0;
+  }
+}
+
+const SherpaOnnxOfflineTts *SherpaOnnxCreateOfflineTtsWithCpuConfig(
+    const SherpaOnnxOfflineTtsConfig *config, const SherpaOnnxNeonCpuConfig *cpu) {
+  if (!config) return nullptr;
+  const auto tts_config = GetOfflineTtsConfig(config);
+  try {
+    if (!tts_config.Validate()) {
+      SHERPA_ONNX_LOGE("Errors in config");
+      return nullptr;
+    }
+    auto tts = std::make_unique<SherpaOnnxOfflineTts>();
+    tts->affinity = GetNeonCpuAffinity(cpu, tts_config.model.provider,
+                                      tts_config.model.num_threads);
+    ScopedCpuAffinityRequest placement(tts->affinity);
+    tts->impl = std::make_unique<sherpa_onnx::OfflineTts>(tts_config);
+    placement.ApplyWorkers();
+    return tts.release();
+  } catch (const std::exception &e) {
+#if __OHOS__
+    SHERPA_ONNX_LOGE("%{public}s", e.what());
+#else
+    SHERPA_ONNX_LOGE("%s", e.what());
+#endif
+    return nullptr;
+  }
+}
 
 void SherpaOnnxDestroyOfflineTts(const SherpaOnnxOfflineTts *tts) {
   if (!tts) return;
@@ -1861,34 +1997,28 @@ int32_t SherpaOnnxOfflineTtsNumSpeakers(const SherpaOnnxOfflineTts *tts) {
 static const SherpaOnnxGeneratedAudio *SherpaOnnxOfflineTtsGenerateInternal(
     const SherpaOnnxOfflineTts *tts, const char *text, int32_t sid, float speed,
     std::function<int32_t(const float *, int32_t, float)> callback) {
-  try {
-    // 克隆模型的缺失参考音频等异常不能跨越 C ABI。
-    const ScopedInferenceCore affinity(tts->affinity);
-    sherpa_onnx::GenerationConfig config;
-    config.sid = sid;
-    config.speed = speed;
+  sherpa_onnx::GenerationConfig config;
+  config.sid = sid;
+  config.speed = speed;
 
-    sherpa_onnx::GeneratedAudio audio =
-        tts->impl->Generate(text, config, callback);
+  const ScopedInferenceCore affinity(tts->affinity);
+  sherpa_onnx::GeneratedAudio audio =
+      tts->impl->Generate(text, config, callback);
 
-    if (audio.samples.empty()) {
-      return nullptr;
-    }
-
-    SherpaOnnxGeneratedAudio *ans = new SherpaOnnxGeneratedAudio;
-
-    float *samples = new float[audio.samples.size()];
-    std::copy(audio.samples.begin(), audio.samples.end(), samples);
-
-    ans->samples = samples;
-    ans->n = audio.samples.size();
-    ans->sample_rate = audio.sample_rate;
-
-    return ans;
-  } catch (const std::exception &e) {
-    SHERPA_ONNX_LOGE("%s", e.what());
+  if (audio.samples.empty()) {
     return nullptr;
   }
+
+  SherpaOnnxGeneratedAudio *ans = new SherpaOnnxGeneratedAudio;
+
+  float *samples = new float[audio.samples.size()];
+  std::copy(audio.samples.begin(), audio.samples.end(), samples);
+
+  ans->samples = samples;
+  ans->n = audio.samples.size();
+  ans->sample_rate = audio.sample_rate;
+
+  return ans;
 }
 
 static const SherpaOnnxGeneratedAudio *SherpaOnnxOfflineTtsGenerateInternal(
@@ -1930,6 +2060,7 @@ static const SherpaOnnxGeneratedAudio *SherpaOnnxOfflineTtsGenerateInternal(
     }
   }
 
+  const ScopedInferenceCore affinity(tts->affinity);
   sherpa_onnx::GeneratedAudio audio = tts->impl->Generate(text, cfg, callback);
 
   if (audio.samples.empty()) {
@@ -2071,62 +2202,58 @@ const SherpaOnnxGeneratedAudio *SherpaOnnxOfflineTtsGenerateWithZipvoice(
     const SherpaOnnxOfflineTts *tts, const char *text, const char *prompt_text,
     const float *prompt_samples, int32_t n_prompt, int32_t prompt_sr,
     float speed, int32_t num_steps) {
-  try {
-    if (!tts) {
-      SHERPA_ONNX_LOGE("tts is nullptr");
-      return nullptr;
-    }
-
-    if (!text) {
-      SHERPA_ONNX_LOGE("text is nullptr");
-      return nullptr;
-    }
-
-    if (!prompt_text) {
-      SHERPA_ONNX_LOGE("prompt_text is nullptr");
-      return nullptr;
-    }
-
-    if (!prompt_samples) {
-      SHERPA_ONNX_LOGE("prompt_samples is nullptr");
-      return nullptr;
-    }
-
-    std::string text_s = text;
-    std::string ptext_s = prompt_text;
-
-    std::vector<float> prompt_vec;
-    if (n_prompt > 0) {
-      prompt_vec.assign(prompt_samples,
-                        prompt_samples + static_cast<size_t>(n_prompt));
-    }
-
-    sherpa_onnx::GenerationConfig config;
-    config.speed = speed;
-    config.reference_audio = std::move(prompt_vec);
-    config.reference_sample_rate = prompt_sr;
-    config.reference_text = ptext_s;
-    config.num_steps = num_steps;
-
-    auto out = tts->impl->Generate(text_s, config, /*callback=*/nullptr);
-
-    if (out.samples.empty()) {
-      return nullptr;
-    }
-
-    auto *ans = new SherpaOnnxGeneratedAudio;
-    ans->sample_rate = static_cast<int32_t>(out.sample_rate);
-    ans->n = static_cast<int32_t>(out.samples.size());
-
-    float *buf = new float[out.samples.size()];
-    std::copy(out.samples.begin(), out.samples.end(), buf);
-    ans->samples = buf;
-
-    return ans;
-  } catch (const std::exception &e) {
-    SHERPA_ONNX_LOGE("%s", e.what());
+  if (!tts) {
+    SHERPA_ONNX_LOGE("tts is nullptr");
     return nullptr;
   }
+
+  if (!text) {
+    SHERPA_ONNX_LOGE("text is nullptr");
+    return nullptr;
+  }
+
+  if (!prompt_text) {
+    SHERPA_ONNX_LOGE("prompt_text is nullptr");
+    return nullptr;
+  }
+
+  if (!prompt_samples) {
+    SHERPA_ONNX_LOGE("prompt_samples is nullptr");
+    return nullptr;
+  }
+
+  std::string text_s = text;
+  std::string ptext_s = prompt_text;
+
+  std::vector<float> prompt_vec;
+  if (n_prompt > 0) {
+    prompt_vec.assign(prompt_samples,
+                      prompt_samples + static_cast<size_t>(n_prompt));
+  }
+
+  sherpa_onnx::GenerationConfig config;
+  config.speed = speed;
+  config.reference_audio = std::move(prompt_vec);
+  config.reference_sample_rate = prompt_sr;
+  config.reference_text = ptext_s;
+  config.num_steps = num_steps;
+
+  const ScopedInferenceCore affinity(tts->affinity);
+  auto out = tts->impl->Generate(text_s, config, /*callback=*/nullptr);
+
+  if (out.samples.empty()) {
+    return nullptr;
+  }
+
+  auto *ans = new SherpaOnnxGeneratedAudio;
+  ans->sample_rate = static_cast<int32_t>(out.sample_rate);
+  ans->n = static_cast<int32_t>(out.samples.size());
+
+  float *buf = new float[out.samples.size()];
+  std::copy(out.samples.begin(), out.samples.end(), buf);
+  ans->samples = buf;
+
+  return ans;
 }
 
 const SherpaOnnxGeneratedAudio *SherpaOnnxOfflineTtsGenerateWithConfig(
@@ -2149,14 +2276,11 @@ const SherpaOnnxGeneratedAudio *SherpaOnnxOfflineTtsGenerateWithConfig(
   }
 
   try {
-    const ScopedInferenceCore affinity(tts->affinity);
     if (callback) {
-      auto wrapper = [callback, arg](const float *samples, int32_t n,
-                                     float progress) {
-        return callback(samples, n, progress, arg);
-      };
-      return SherpaOnnxOfflineTtsGenerateInternal(tts, text, config,
-                                                 std::move(wrapper));
+      return SherpaOnnxOfflineTtsGenerateInternal(
+          tts, text, config, [callback, arg](const float *samples, int32_t n, float progress) {
+            return callback(samples, n, progress, arg);
+          });
     }
     return SherpaOnnxOfflineTtsGenerateInternal(tts, text, config, nullptr);
   } catch (const std::exception &e) {
@@ -2174,9 +2298,34 @@ void SherpaOnnxDestroyOfflineTtsGeneratedAudio(
 }
 #else
 const SherpaOnnxOfflineTts *SherpaOnnxCreateMossAotTts(
-    const char *, int32_t, const SherpaOnnxNeonCpuConfig *) { return nullptr; }
+    const char *, int32_t, const SherpaOnnxNeonCpuConfig *) {
+  return nullptr;
+}
+
 const SherpaOnnxOfflineTts *SherpaOnnxCreatePocketAotTts(
-    const char *, const char *, int32_t, const SherpaOnnxNeonCpuConfig *) { return nullptr; }
+    const char *, const char *, int32_t, const SherpaOnnxNeonCpuConfig *) {
+  return nullptr;
+}
+
+const SherpaOnnxOfflineTts *SherpaOnnxCreateMossAotTtsWithReference(
+    const char *, int32_t, const SherpaOnnxNeonCpuConfig *, const char *, const char *) {
+  return nullptr;
+}
+
+const SherpaOnnxOfflineTts *SherpaOnnxCreatePocketAotTtsWithReference(
+    const char *, const char *, int32_t, const SherpaOnnxNeonCpuConfig *, const char *, const char *) {
+  return nullptr;
+}
+
+int32_t SherpaOnnxExportAotTtsReference(
+    const char *, const char *, const char *, const char *, int32_t, const SherpaOnnxNeonCpuConfig *) {
+  return 0;
+}
+
+const SherpaOnnxOfflineTts *SherpaOnnxCreateOfflineTtsWithCpuConfig(
+    const SherpaOnnxOfflineTtsConfig *config, const SherpaOnnxNeonCpuConfig *) {
+  return SherpaOnnxCreateOfflineTts(config);
+}
 
 const SherpaOnnxOfflineTts *SherpaOnnxCreateOfflineTts(
     const SherpaOnnxOfflineTtsConfig *config) {
@@ -2456,6 +2605,7 @@ void SherpaOnnxDestroySpokenLanguageIdentificationResult(
 
 struct SherpaOnnxSpeakerEmbeddingExtractor {
   std::unique_ptr<sherpa_onnx::SpeakerEmbeddingExtractor> impl;
+  CpuAffinity affinity;
 };
 
 static sherpa_onnx::SpeakerEmbeddingExtractorConfig
@@ -2485,20 +2635,30 @@ GetSpeakerEmbeddingExtractorConfig(
 const SherpaOnnxSpeakerEmbeddingExtractor *
 SherpaOnnxCreateSpeakerEmbeddingExtractor(
     const SherpaOnnxSpeakerEmbeddingExtractorConfig *config) {
+  return SherpaOnnxCreateSpeakerEmbeddingExtractorWithCpuConfig(config, nullptr);
+}
+
+const SherpaOnnxSpeakerEmbeddingExtractor *
+SherpaOnnxCreateSpeakerEmbeddingExtractorWithCpuConfig(
+    const SherpaOnnxSpeakerEmbeddingExtractorConfig *config,
+    const SherpaOnnxNeonCpuConfig *cpu) {
   if (!config) {
     SHERPA_ONNX_LOGE("speaker embedding extractor config is nullptr");
     return nullptr;
   }
   auto c = GetSpeakerEmbeddingExtractorConfig(config);
 
-  if (!c.Validate()) {
+  if (!CheckNeonNumThreads(c.provider, c.num_threads) || !c.Validate()) {
     SHERPA_ONNX_LOGE("Errors in config!");
     return nullptr;
   }
 
   try {
     auto p = std::make_unique<SherpaOnnxSpeakerEmbeddingExtractor>();
+    p->affinity = GetNeonCpuAffinity(cpu, c.provider, c.num_threads);
+    ScopedCpuAffinityRequest placement(p->affinity);
     p->impl = std::make_unique<sherpa_onnx::SpeakerEmbeddingExtractor>(c);
+    placement.ApplyWorkers();
     return p.release();
   } catch (const std::exception &e) {
     if (c.provider != "neon") {
@@ -2536,6 +2696,7 @@ int32_t SherpaOnnxSpeakerEmbeddingExtractorIsReady(
 const float *SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(
     const SherpaOnnxSpeakerEmbeddingExtractor *p,
     const SherpaOnnxOnlineStream *s) {
+  const ScopedInferenceCore affinity(p->affinity);
   std::vector<float> v = p->impl->Compute(s->impl.get());
   float *ans = new float[v.size()];
   std::copy(v.begin(), v.end(), ans);
@@ -2831,6 +2992,7 @@ void SherpaOnnxAudioTaggingFreeResults(
 
 struct SherpaOnnxOfflinePunctuation {
   std::unique_ptr<sherpa_onnx::OfflinePunctuation> impl;
+  CpuAffinity affinity;
 };
 
 static sherpa_onnx::OfflinePunctuationConfig GetOfflinePunctuationConfig(
@@ -2857,20 +3019,30 @@ static sherpa_onnx::OfflinePunctuationConfig GetOfflinePunctuationConfig(
 
 const SherpaOnnxOfflinePunctuation *SherpaOnnxCreateOfflinePunctuation(
     const SherpaOnnxOfflinePunctuationConfig *config) {
+  return SherpaOnnxCreateOfflinePunctuationWithCpuConfig(config, nullptr);
+}
+
+const SherpaOnnxOfflinePunctuation *
+SherpaOnnxCreateOfflinePunctuationWithCpuConfig(
+    const SherpaOnnxOfflinePunctuationConfig *config,
+    const SherpaOnnxNeonCpuConfig *cpu) {
   if (config == nullptr) {
     return nullptr;
   }
 
   auto c = GetOfflinePunctuationConfig(config);
 
-  if (!c.Validate()) {
+  if (!CheckNeonNumThreads(c.model.provider, c.model.num_threads) ||
+      !c.Validate()) {
     SHERPA_ONNX_LOGE("Errors in config");
     return nullptr;
   }
 
   auto punct = std::make_unique<SherpaOnnxOfflinePunctuation>();
+  punct->affinity = GetNeonCpuAffinity(cpu, c.model.provider, c.model.num_threads);
+  ScopedCpuAffinityRequest placement(punct->affinity);
   punct->impl = std::make_unique<sherpa_onnx::OfflinePunctuation>(c);
-
+  placement.ApplyWorkers();
   return punct.release();
 }
 
@@ -2883,6 +3055,7 @@ void SherpaOnnxDestroyOfflinePunctuation(
 const char *SherpaOfflinePunctuationAddPunct(
     const SherpaOnnxOfflinePunctuation *punct, const char *text) {
   if (!punct || !text) return nullptr;
+  const ScopedInferenceCore affinity(punct->affinity);
   std::string text_with_punct = punct->impl->AddPunctuation(text);
 
   char *ans = new char[text_with_punct.size() + 1];

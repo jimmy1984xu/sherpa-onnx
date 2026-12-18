@@ -1,0 +1,8 @@
+#pragma OPENCL EXTENSION cl_khr_fp16 : enable
+#pragma OPENCL EXTENSION cl_arm_integer_dot_product_int8 : enable
+#pragma OPENCL EXTENSION cl_arm_integer_dot_product_accumulate_int8 : enable
+#pragma OPENCL FP_CONTRACT OFF
+#define H 640
+#define G 2560
+#define WG 128
+@QUANT_FUNCTIONS@inline float sigmoid(float x) { return 1.0f / (1.0f + exp(-x)); }
