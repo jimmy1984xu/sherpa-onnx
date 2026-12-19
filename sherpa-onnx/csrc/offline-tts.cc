@@ -312,6 +312,13 @@ GeneratedAudio OfflineTts::Generate(
 GeneratedAudio OfflineTts::Generate(
     const std::string &text, const GenerationConfig &config,
     GeneratedAudioCallback callback /*= nullptr*/) const {
+  if (reference_bound_) {
+    if (!config.reference_audio.empty() || config.reference_sample_rate != 0)
+      throw std::invalid_argument("This TTS instance already has a reference");
+    auto bound = config;
+    bound.use_prepared_reference = true;
+    return impl_->Generate(text, bound, std::move(callback));
+  }
 #if !defined(_WIN32)
   return impl_->Generate(text, config, std::move(callback));
 #else
@@ -336,6 +343,18 @@ GeneratedAudio OfflineTts::Generate(
 }
 
 int32_t OfflineTts::SampleRate() const { return impl_->SampleRate(); }
+
+std::vector<uint8_t> OfflineTts::PrepareVoiceReference(
+    const GenerationConfig& config, bool export_vector) {
+  auto payload = impl_->PrepareVoiceReference(config, export_vector);
+  if (!export_vector) reference_bound_ = true;
+  return payload;
+}
+
+void OfflineTts::LoadVoiceReference(const std::vector<uint8_t>& payload) {
+  impl_->LoadVoiceReference(payload);
+  reference_bound_ = true;
+}
 
 int32_t OfflineTts::NumSpeakers() const { return impl_->NumSpeakers(); }
 

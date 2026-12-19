@@ -19,10 +19,7 @@ class PhraseMatcher::Impl {
   Impl(const std::unordered_set<std::string> *lexicon,
        const std::vector<std::string> &words, bool debug,
        int32_t max_search_len)
-      : Impl([lexicon](const std::string& word){return lexicon->count(word)!=0;},words,debug,max_search_len) {}
-  Impl(std::function<bool(const std::string&)> contains,const std::vector<std::string>& words,
-       bool debug,int32_t max_search_len)
-      : contains_(std::move(contains)), max_search_len_(max_search_len), debug_(debug) {
+      : lexicon_(lexicon), max_search_len_(max_search_len), debug_(debug) {
     if (max_search_len_ < 1) {
       max_search_len_ = 1;
     }
@@ -83,7 +80,7 @@ class PhraseMatcher::Impl {
             SHERPA_ONNX_LOGE("%d-%d: %s", start, end, this_word.c_str());
 #endif
           }
-          if (contains_(this_word)) {
+          if (lexicon_->count(this_word)) {
             i = end + 1;
             w = std::move(this_word);
             if (debug_) {
@@ -122,7 +119,7 @@ class PhraseMatcher::Impl {
 
  private:
   std::vector<std::string> phrases_;
-  std::function<bool(const std::string&)> contains_;
+  const std::unordered_set<std::string> *lexicon_;
   int32_t max_search_len_;
   bool debug_;
 };
@@ -133,9 +130,6 @@ PhraseMatcher::PhraseMatcher(const std::unordered_set<std::string> *lexicon,
                              int32_t max_search_len /*= 10*/)
     : impl_(std::make_unique<Impl>(lexicon, words, debug, max_search_len)) {}
 
-PhraseMatcher::PhraseMatcher(std::function<bool(const std::string&)> contains,
-    const std::vector<std::string>& words,bool debug,int32_t max_search_len)
-    :impl_(std::make_unique<Impl>(std::move(contains),words,debug,max_search_len)) {}
 PhraseMatcher::~PhraseMatcher() = default;
 
 std::vector<std::string>::const_iterator PhraseMatcher::begin() const {

@@ -14,12 +14,15 @@ namespace sherpa_onnx {
 class OfflineTtsMossImpl final : public OfflineTtsImpl {
  public:
   explicit OfflineTtsMossImpl(const std::string& model_dir, int num_threads);
+  std::vector<uint8_t> PrepareVoiceReference(const GenerationConfig&, bool) override;
+  void LoadVoiceReference(const std::vector<uint8_t>&) override;
 
   GeneratedAudio Generate(const std::string& text, const GenerationConfig& config,
                           GeneratedAudioCallback callback = nullptr) const override;
   int32_t SampleRate() const override { return moss::kRate; }
 
  private:
+  void PrepareLocked(const GenerationConfig& config) const;
   sentencepiece::SentencePieceProcessor tokenizer_;
   mutable std::mutex mutex_;
   mutable moss::Moss engine_;

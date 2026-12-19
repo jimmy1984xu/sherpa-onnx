@@ -113,6 +113,12 @@ class Device {
                                0, nullptr, nullptr), "test output read");
   }
 
+  void Copy(cl_mem source, cl_mem destination, size_t bytes) const {
+    const auto copy = Load<decltype(&clEnqueueCopyBuffer)>(cl.driver, "clEnqueueCopyBuffer");
+    Check(copy(queue.get(), source, destination, 0, 0, bytes, 0, nullptr, nullptr),
+          "clEnqueueCopyBuffer");
+  }
+
   Object<cl_program> Program(const std::string& root, const char* name) const {
     return Object<cl_program>(
         transai::aot::Load(cl.driver, context.get(), queue.get(), root + "/gpu", name),

@@ -24,7 +24,6 @@
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
 #include "sherpa-onnx/csrc/session.h"
-#include "sherpa-onnx/csrc/matcha-neon/session.h"
 #include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
@@ -44,22 +43,11 @@ class VocosVocoder::Impl {
   explicit Impl(const OfflineTtsModelConfig &config)
       : config_(config),
         env_(CreateOrtEnv()),
-        sess_opts_(
-#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
-        config.provider == "neon" ? transai::matcha_neon::Options(config) :
-#endif
-        GetSessionOptions(config.num_threads, config.provider)
-        ),
+        sess_opts_(GetSessionOptions(config.num_threads, config.provider)),
         allocator_{} {
     if (!config.matcha.vocoder.empty()) {
-#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
-    if (config.provider == "neon") {
-      sess_ = transai::matcha_neon::Session(env_, config.matcha.vocoder, sess_opts_, mapped_model_);
-    } else
-#endif
-    {
-      sess_ = std::make_unique<Ort::Session>(env_, SHERPA_ONNX_TO_ORT_PATH(config.matcha.vocoder), sess_opts_);
-    }
+      sess_ = std::make_unique<Ort::Session>(
+          env_, SHERPA_ONNX_TO_ORT_PATH(config.matcha.vocoder), sess_opts_);
     } else if (!config.zipvoice.vocoder.empty()) {
       sess_ = std::make_unique<Ort::Session>(
           env_, SHERPA_ONNX_TO_ORT_PATH(config.zipvoice.vocoder), sess_opts_);
@@ -74,12 +62,7 @@ class VocosVocoder::Impl {
   explicit Impl(Manager *mgr, const OfflineTtsModelConfig &config)
       : config_(config),
         env_(CreateOrtEnv()),
-        sess_opts_(
-#ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
-        config.provider == "neon" ? transai::matcha_neon::Options(config) :
-#endif
-        GetSessionOptions(config.num_threads, config.provider)
-        ),
+        sess_opts_(GetSessionOptions(config.num_threads, config.provider)),
         allocator_{} {
     std::vector<char> buffer;
     if (!config.matcha.vocoder.empty()) {
@@ -207,9 +190,6 @@ class VocosVocoder::Impl {
   Ort::SessionOptions sess_opts_;
   Ort::AllocatorWithDefaultOptions allocator_;
 
-  #ifdef SHERPA_ONNX_ENABLE_MATCHA_NEON
-  std::unique_ptr<transai::aot::Mapping> mapped_model_;
-#endif
   std::unique_ptr<Ort::Session> sess_;
 
   std::vector<std::string> input_names_;

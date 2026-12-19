@@ -21,6 +21,8 @@
 
 #include "sherpa-onnx/csrc/neon-ort-session.h"
 
+#include "sherpa-onnx/csrc/nemotron-continuity.h"
+
 namespace transai::nemotron {
 void RegisterOps(Ort::SessionOptions &options);
 
@@ -368,19 +370,11 @@ public:
         read_floats(file, "diarization/silence_embeds.bin", silence_);
     }
 
-    void appendTimeline(const float* logits, int hop_frames, std::vector<float>* timeline) const {
-        if (!timeline) return;
-        timeline->reserve(timeline->size() + size_t(hop_frames) * speakers);
-        for (int frame = 0; frame < hop_frames; ++frame) {
-            for (int s = 0; s < speakers; ++s) {
-                const float logit = logits[frame * speakers + s];
-                timeline->push_back(1.f / (1.f + std::exp(-logit)));
-            }
-        }
+    void InsertSilence(Cache& cache, int frames) const {
+        for (int i = 0; i < frames; ++i) cache.fifo.push_back(silence_);
     }
 
-    void submit(std::vector<float>& features, int emit_frames, Cache& cache, TurnCollector* turns,
-                std::vector<float>* timeline) {
+    void submit(std::vector<float>& features, int emit_frames, Cache& cache, TurnCollector& turns) {
         const int frames = int(features.size()) / bands;
         const int length = (frames + factor - 1) / factor;
         auto embed = forward(embed_, features.data(), frames, bands, "features", "embeds");
@@ -388,6 +382,7 @@ public:
         const int prior = int(cache.embeddings.size() + cache.fifo.size());
         const int speaker_frames = int(cache.embeddings.size());
         const int committed = (emit_frames + factor - 1) / factor;
+        // Before the first compression the cache re-scores its retained prefix when popping FIFO frames.
         const bool reuse = speaker_frames && cache.layer_prefix.size() == layers &&
             cache.prefix_generation == cache.generation && cache.prefix_reuses < max_prefix_reuse_ &&
             (cache.compressed || int(cache.fifo.size()) + committed <= fifo_limit);
@@ -407,38 +402,43 @@ public:
                                           reuse ? 0 : speaker_frames, reuse, cache);
         require(result.GetTensorTypeAndShapeInfo().GetElementCount() == size_t(step_frames*factor*speakers), "Invalid logits shape");
         const auto* logits = result.GetTensorData<float>();
-        if (timeline) {
-            appendTimeline(logits + (prior - skip) * factor * speakers, emit_frames, timeline);
-        }
         cache.update(committed, logits, skip, silence_);
-        if (turns) turns->Append(logits + (prior - skip) * factor * speakers, emit_frames);
+        turns.Append(logits + (prior-skip)*factor*speakers, emit_frames);
     }
-
-    const Embedding& silence() const { return silence_; }
 };
-
-constexpr int kNeonSampleRate = 16000;
-constexpr int kNeonHop = 160;
-constexpr int kNeonSub = 8;
-constexpr int64_t kNeonCacheContinuityMaxGapSamples = 3 * kNeonSampleRate;
-
-void InsertSilence(Cache& cache, const Embedding& silence, int frames) {
-    for (int i = 0; i < frames; ++i) cache.fifo.push_back(silence);
-}
 
 }  // namespace
 
 struct Runtime::Impl {
     Impl(const std::string& path, const aot::File& file, int num_threads)
         : frontend(file), model(path, file, num_threads) {}
+    std::string Process(const int16_t* pcm, size_t count, const std::string& id, Cache& cache) {
+        TurnCollector turns;
+        std::vector<float> features;
+        const int samples = static_cast<int>(count);
+        for (int start = 0; start < samples / hop * hop; start += commit_samples) {
+            const int end = std::min(start + commit_samples, samples);
+            const int available = std::min(end + right_samples, samples);
+            frontend.extract(pcm, start, available, features);
+            model.submit(features, (end - start) / hop, cache, turns);
+        }
+        require(turns.Frames() == samples / hop, "Incomplete frame coverage");
+        std::ostringstream rttm;
+        rttm.imbue(std::locale::classic());
+        rttm << std::fixed << std::setprecision(2);
+        for (const auto& t : turns.Finish()) {
+            rttm << "SPEAKER " << id << " 1 " << t.first / 100.0 << ' '
+                 << (t.last - t.first) / 100.0 << " <NA> <NA> spk" << t.speaker << " <NA> <NA>\n";
+        }
+        return rttm.str();
+    }
     Frontend frontend;
     Model model;
 };
 
-struct Runtime::SessionStorage {
+struct Runtime::Session {
     Cache cache;
-    int64_t last_end_samples = -1;
-    std::string rttm_storage;
+    int64_t end = -1;
 };
 
 Runtime::Runtime(const std::string& path, int num_threads) {
@@ -462,92 +462,38 @@ Runtime::Runtime(const std::string& path, int num_threads) {
 
 Runtime::~Runtime() = default;
 
-void Runtime::ResetContinuity() {
-    if (!session_) session_ = std::make_unique<SessionStorage>();
-    session_->cache = Cache{};
-    session_->last_end_samples = -1;
-    session_->rttm_storage.clear();
-}
-
-bool Runtime::AcceptWaveform(const int16_t* pcm, int32_t count, int64_t offset_samples, NeonTimelineView* out) {
-    if (!pcm || count <= 0 || !out || !impl_) return false;
-    if (count > static_cast<int32_t>(kMaxSamples)) return false;
-    if (!session_) session_ = std::make_unique<SessionStorage>();
-    out->frame_count = 0;
-    out->timeline = nullptr;
-    out->rttm = nullptr;
-    out->num_speakers = 8;
-    auto& state = *session_;
-    state.rttm_storage.clear();
-    try {
-        if (state.last_end_samples >= 0) {
-            const int64_t gap = offset_samples - state.last_end_samples;
-            if (gap < 0 || gap > kNeonCacheContinuityMaxGapSamples) {
-                ResetContinuity();
-            } else if (gap > 0) {
-                const int64_t frame_samples = static_cast<int64_t>(kNeonHop) * kNeonSub;
-                const int silence_frames = static_cast<int>((gap + frame_samples - 1) / frame_samples);
-                InsertSilence(state.cache, impl_->model.silence(), silence_frames);
-            }
-        }
-        TurnCollector turns;
-        std::vector<float> features;
-        const int samples = count;
-        constexpr int commit = 51200;
-        constexpr int right_pad = 1280;
-        for (int start = 0; start < samples / kNeonHop * kNeonHop; start += commit) {
-            const int end = std::min(start + commit, samples);
-            const int available = std::min(end + right_pad, samples);
-            impl_->frontend.extract(pcm, start, available, features);
-            const int emit_frames = (end - start) / kNeonHop;
-            impl_->model.submit(features, emit_frames, state.cache, &turns, nullptr);
-        }
-        require(turns.Frames() == samples / kNeonHop, "Incomplete frame coverage");
-        const std::string recording_id = "seg";
-        std::ostringstream rttm;
-        rttm.imbue(std::locale::classic());
-        rttm << std::fixed << std::setprecision(2);
-        for (const auto& t : turns.Finish()) {
-            rttm << "SPEAKER " << recording_id << " 1 " << t.first / 100.0 << ' '
-                 << (t.last - t.first) / 100.0 << " <NA> <NA> spk" << t.speaker << " <NA> <NA>\n";
-        }
-        state.last_end_samples = offset_samples + count;
-        state.rttm_storage = rttm.str();
-        if (!state.rttm_storage.empty()) {
-            out->rttm = state.rttm_storage.c_str();
-        }
-        return true;
-    } catch (const std::exception&) {
-        ResetContinuity();
-        return false;
-    }
-}
-
 std::string Runtime::Process(const int16_t* pcm, size_t count, const std::string& id) const {
     require(!id.empty() && id.find_first_not_of(
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") == std::string::npos,
             "RTTM recording ID must contain only letters, digits, dots, underscores or hyphens");
     require(pcm && count > 0 && count <= kMaxSamples, "Invalid Nemotron PCM length");
     Cache cache;
-    TurnCollector turns;
-    std::vector<float> features;
-    const int samples = static_cast<int>(count);
-    constexpr int commit = 51200;
-    constexpr int right_pad = 1280;
-    for (int start = 0; start < samples / kNeonHop * kNeonHop; start += commit) {
-        const int end = std::min(start + commit, samples);
-        const int available = std::min(end + right_pad, samples);
-        impl_->frontend.extract(pcm, start, available, features);
-        impl_->model.submit(features, (end - start) / kNeonHop, cache, &turns, nullptr);
-    }
-    require(turns.Frames() == samples / kNeonHop, "Incomplete frame coverage");
-    std::ostringstream rttm;
-    rttm.imbue(std::locale::classic());
-    rttm << std::fixed << std::setprecision(2);
-    for (const auto& t : turns.Finish()) {
-        rttm << "SPEAKER " << id << " 1 " << t.first / 100.0 << ' '
-             << (t.last - t.first) / 100.0 << " <NA> <NA> spk" << t.speaker << " <NA> <NA>\n";
-    }
-    return rttm.str();
+    return impl_->Process(pcm, count, id, cache);
 }
+
+void Runtime::ResetContinuity() {
+    session_.reset();
+}
+
+std::string Runtime::ProcessSegment(const int16_t* pcm, size_t count, int64_t offset_samples) {
+    require(pcm && count > 0 && count <= kMaxSamples, "Invalid Nemotron PCM length");
+    if (!session_) session_ = std::make_unique<Session>();
+    auto& state = *session_;
+    try {
+        const int silence_frames =
+            ContinuitySilenceFrames(offset_samples, state.end, hop * factor);
+        if (silence_frames < 0) {
+            state.cache = Cache{};
+        } else if (silence_frames > 0) {
+            impl_->model.InsertSilence(state.cache, silence_frames);
+        }
+        auto text = impl_->Process(pcm, count, "seg", state.cache);
+        state.end = offset_samples + static_cast<int64_t>(count);
+        return text;
+    } catch (...) {
+        ResetContinuity();
+        throw;
+    }
+}
+
 }  // namespace transai::nemotron

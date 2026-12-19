@@ -1,0 +1,242 @@
+{
+  "format": 1,
+  "delivery_artifacts": [
+    {
+      "path": "sherpa-onnx/sherpa-onnx/csrc/mali-g720/aot-file.h",
+      "bytes": 13643,
+      "sha256": "a0871e38b793fae7fe4fe1a85a552ab6b283be9f4cde4ff2eab2c6c638c3ac96"
+    },
+    {
+      "path": "sherpa-onnx/sherpa-onnx/csrc/mali-g720/pcm.h",
+      "bytes": 1101,
+      "sha256": "468f780d6427a8ce65c79fb0926b41e3726557f5c948e9cb9e082facf5e09022"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/beam-math.clh",
+      "bytes": 347,
+      "sha256": "28b521083ab80f9e7c483f922e544c86719420c54edd98507ce5a20382eb47c1"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/beam-programs.json",
+      "bytes": 1322,
+      "sha256": "ce727ec09d1d9f129fd30d331fdcbea10eac96a47d763f40ac22d47a4241530a"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/beam-runtime.h",
+      "bytes": 10118,
+      "sha256": "d4a879087b0860ff07f50f22cc1c080d1509fabfb5e1c185f4d07e2a567f8ce1"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/beam-sdk.inc",
+      "bytes": 1978,
+      "sha256": "d96a19477622bc96a9a83a7d6c1c89889de193de54bc61be0122a5ac10d3eb0a"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/beam.cl",
+      "bytes": 29788,
+      "sha256": "afb1621a04019aaca9848448b9b54b5919f9dcb2fd51576a243aa2e4fb04bf9a"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/core/generated/command_buffer.cc",
+      "bytes": 4908,
+      "sha256": "a6364754dc251fcae0f02d601a7cda0870bae729a98037146b8f5f1f700cd3af"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/core/generated/dispatch/bytecode_reader.cc",
+      "bytes": 17240,
+      "sha256": "79338d6d301436cf2f7c1e2dfc1dd99409f29d024841ef331a71c90f20c14a6e"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/core/generated/dispatch/event_profiler.cc",
+      "bytes": 7433,
+      "sha256": "a08a257fbdd1a9ed4d970294f87bd2c067236863bbed471d0af24e6788de0859"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/core/generated/dispatch/opencl_runtime.cc",
+      "bytes": 66228,
+      "sha256": "bde001016fe4668f2f01ab61d2cc90ae8e745f55f5151d0cfa035876a3435525"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/core/vendor/src/native/runtime/opencl/command_buffer.h",
+      "bytes": 1158,
+      "sha256": "d40b07058f99d6ba8aeac3baf1c5494596e66d982451aedfdd7b4e3f422dd1e3"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/mali_loader.h",
+      "bytes": 1098,
+      "sha256": "9f30b570b9c409c131f4041d18a15618e179ac293ee898296462358bb2a99abe"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/multi.cl.in",
+      "bytes": 11179,
+      "sha256": "2274c96d3cea709866c3b80cb6734cca51d71f639d4c3f1eacc9446355a31e6c"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/program_binary.h",
+      "bytes": 4280,
+      "sha256": "2d864ed27726d8df6145402f239270a8d1b055bc7fb2b217e593fa9bc24518fd"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/runner.cc",
+      "bytes": 17016,
+      "sha256": "780980be145cb08d091ab00e59501db1e09355f7181f3fe12cd9f7803c86e01b"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/scored-sdk.inc",
+      "bytes": 2136,
+      "sha256": "83f17946b30a4f6684579545471b482a2b8036b6b82d9bcf046a271bc5b3a32d"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/sdk.cc",
+      "bytes": 1958,
+      "sha256": "bf315ecc245b669a3a1cdb908c011c3fbede67f788b3ee2e5c652530aece84f9"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/sdk.exports",
+      "bytes": 187,
+      "sha256": "8df097c4f775f866a0221bee5c69c7d1f97fde913ad399c5509324562a4801c6"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/tdt-quant.clh",
+      "bytes": 1254,
+      "sha256": "fd0916df1fb264c1748cdd784bb0d9add1977733a175230e9da1609bee625562"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/tdt.cl.in",
+      "bytes": 8122,
+      "sha256": "d17089f348c8226e4245f9dae4562bdfe5d4a3ce1e4a0f77b4e9f0821055092a"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v2/beam.clbin",
+      "bytes": 78028,
+      "sha256": "4d5d50a9bbeb9c61fb074ae1bed43736d50d657d840336f7d05e2f4f77c79ca4"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v2/tdt-duration.cl.inc",
+      "bytes": 324,
+      "sha256": "a6271de681b532f3270f2d29103618fe7f834e478289320f0559d860f0afca94"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v2/tdt-layout.clh",
+      "bytes": 547,
+      "sha256": "010ed941685e6de8fc1452736aaa5c41f11e52b1db2b4e10652721105d77cca8"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v2/tdt-local-logits.cl.inc",
+      "bytes": 81,
+      "sha256": "56a85c82e9eb92cbcb0990c949054ecd53122759954fadcbff38fa9cba82444c"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v2/tdt-projection.cl.inc",
+      "bytes": 690,
+      "sha256": "a58c564de513625312fdd0e7faabc1483cd227b00b1c6fb9d4e621c2d92aaaac"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v2/tdt-score-sum.cl.inc",
+      "bytes": 114,
+      "sha256": "2de5b2a6d49264c93d509afae6a0dea65f3f6c78537289110cd452fb8b219201"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v3/beam.clbin",
+      "bytes": 81876,
+      "sha256": "ae1d66a09956494eeddc90a271b0f646425bc03feed6ee4c144cb4a77287ab32"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v3/tdt-duration.cl.inc",
+      "bytes": 164,
+      "sha256": "689ce5f680137c537d48587a7ff3e35a101e0cdca2901121aba24c2727f614b0"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v3/tdt-layout.clh",
+      "bytes": 547,
+      "sha256": "4cc3f87580c28d03a4b1b4fec27de71ba024563c05c6c793264d0c1e6818d95b"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v3/tdt-local-logits.cl.inc",
+      "bytes": 86,
+      "sha256": "7fd0062eb1b95cb805052a81651dd509a7e6f546cd08cf3d94f54cdb4732c388"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v3/tdt-projection.cl.inc",
+      "bytes": 730,
+      "sha256": "c6e1dbd40b8c79f9bb40d3713b5ea405e8cee135e6a2380b20d76295eeb2c158"
+    },
+    {
+      "path": "sherpa-onnx/third_party/transai-mali-g720/v3/tdt-score-sum.cl.inc",
+      "bytes": 41,
+      "sha256": "9569d529d4508a1ebb2c702fe2c125cf491b766dd9de835845fc43bec7148ac0"
+    }
+  ],
+  "imported_source_packages": [
+    {
+      "package": "parakeet_v2_mail_g720_mmul_v2",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v2_gpu_tdt/runner.cc",
+      "sha256": "fce55bd0b58e6139e837c5ca0bf534385edb302735ebf8c6bc8ca7dad63d4af8"
+    },
+    {
+      "package": "parakeet_v2_mail_g720_mmul_v2",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v2_gpu_tdt/sdk.cc",
+      "sha256": "0c88ac94d80a8250e7e098fc920caf53ae6421ab3b4e9f1a457f1335247bdfd8"
+    },
+    {
+      "package": "parakeet_v2_mail_g720_mmul_v2",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v2_gpu_tdt/tdt.cl",
+      "sha256": "743479a21ed45a430c67db3876f155b47b3c5924fab70ade369a627f85abc1e7"
+    },
+    {
+      "package": "parakeet_v2_mail_g720_mmul_v2",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v2_gpu_tdt/multi.cl",
+      "sha256": "d34819f84c0a35b3b93d88613504e72edf3a3fef3d1a7a18c91226ab90bfe776"
+    },
+    {
+      "package": "parakeet_v2_mail_g720_mmul_v2",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v2_gpu_tdt/sdk.exports",
+      "sha256": "512d42bc9670dfd001e3bd7e2041da0c0a6ac1434c842ded7c7d740c41f207cf"
+    },
+    {
+      "package": "parakeet_v3_mail_g720_mmul_v1",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v3_gpu_tdt/runner.cc",
+      "sha256": "97298f2919a188395ed88331710086e553f5868bf5638fb27cfe09d718fdf79e"
+    },
+    {
+      "package": "parakeet_v3_mail_g720_mmul_v1",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v3_gpu_tdt/sdk.cc",
+      "sha256": "2b3f6b3ddddaf042840b07710ae3462c30aedb92e803fb80c9b187bad1ce3976"
+    },
+    {
+      "package": "parakeet_v3_mail_g720_mmul_v1",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v3_gpu_tdt/tdt.cl",
+      "sha256": "7d5857af27523ed63dbcd862ece01b5add620b8fdc08c3337d7f8eca821ab85a"
+    },
+    {
+      "package": "parakeet_v3_mail_g720_mmul_v1",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v3_gpu_tdt/multi.cl",
+      "sha256": "69e8f64edef500e39b99b854c2bdeabfd65c6708cbdbfa37c1ba1d35fafaf975"
+    },
+    {
+      "package": "parakeet_v3_mail_g720_mmul_v1",
+      "path_in_source_package": "sdk/android/source/sherpa-g720/v3_gpu_tdt/sdk.exports",
+      "sha256": "5cc62e8be1585e31e89026d86abf543922951b9e21c4818156d8ccdfb349b49e"
+    },
+    {
+      "package": "TransAI-GPU-ASR-V1.0",
+      "path_in_source_package": "sherpa-onnx/csrc/mali-g720/aot-file.h",
+      "sha256": "65206bb04cf82312f05118b22e36db1d3422376c47743e322004dd2cd8a5eea6"
+    },
+    {
+      "package": "TransAI-GPU-ASR-V1.0",
+      "path_in_source_package": "sherpa-onnx/csrc/mali-g720/pcm.h",
+      "sha256": "9bed1dd644f00756c81507a63af418f13a8238d56027dda054ec2a19ff61c283"
+    },
+    {
+      "package": "TransAI-GPU-ASR-V1.0",
+      "path_in_source_package": "third_party/transai-mali-g720/core/generated/command_buffer.cc",
+      "sha256": "e229fb5c4c8acb8a15dd3fddbe550eab7850634ee0d3ccbfa2ccfc9dbd05fa85"
+    },
+    {
+      "package": "TransAI-GPU-ASR-V1.0",
+      "path_in_source_package": "third_party/transai-mali-g720/core/vendor/src/native/runtime/opencl/command_buffer.h",
+      "sha256": "6b7c40e05415013388edca1beeef58b2f4210760875528832f6cc6f7f12fe6ee"
+    }
+  ]
+}

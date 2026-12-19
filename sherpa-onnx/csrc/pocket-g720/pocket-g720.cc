@@ -8,6 +8,7 @@
 
 #include "sentencepiece_processor.h"
 #include "sherpa-onnx/csrc/pocket-tts-aot.h"
+#include "sherpa-onnx/csrc/voice-reference.h"
 #include "resident_stages.h"
 
 namespace sherpa_onnx {
@@ -166,10 +167,41 @@ class MaliPocketResident final : public PocketG720Resident {
     return ElapsedSeconds(start) * 1000;
   }
 
+  std::vector<uint8_t> PrepareVoiceReference(const GenerationConfig& config, bool export_vector) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    voice_reference::Bytes payload;
+    PrepareLocked(config, export_vector ? &payload : nullptr);
+    return payload;
+  }
+
+  void LoadVoiceReference(const std::vector<uint8_t>& payload) override {
+    std::array<int32_t, 2> meta{};
+    Require(payload.size() > sizeof(meta), "Invalid Pocket GPU voice reference");
+    std::memcpy(meta.data(), payload.data(), sizeof(meta));
+    const voice_reference::Bytes packed(payload.begin() + sizeof(meta), payload.end());
+    const auto values = voice_reference::Unpack<float>(packed);
+    const int rows = values.size() / kHidden;
+    Require(values.size() % kHidden == 0 && rows >= 2 && rows <= kPrefillRows &&
+            meta[0] >= 0 && meta[0] <= 30 * SampleRate() && meta[1] >= 2 && meta[1] <= rows &&
+            voice_reference::Finite(values), "Invalid Pocket GPU voice reference embedding");
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto embeddings = gpu_.MakeBuffer(packed.size(), values.data());
+    auto metadata = gpu_.MakeBuffer(sizeof(meta), meta.data());
+    gpu_.Copy(embeddings.get(), flow_.Residual(), packed.size());
+    gpu_.Copy(metadata.get(), stages_.Reference(), sizeof(meta));
+    CommandBuffer plan(gpu_.platform, gpu_.queue.get());
+    RecordReferencePrefill(plan, rows);
+    plan.Finalize();
+    Object<cl_event> event(plan.Enqueue(), gpu_.cl.ReleaseEvent);
+    Check(gpu_.cl.Finish(gpu_.queue.get()), "Pocket GPU voice reference import");
+    reference_rate_ = 0;
+    reference_audio_.clear();
+  }
+
   GeneratedAudio Generate(const std::string& text, const GenerationConfig& config,
                           GeneratedAudioCallback callback) const override {
     std::lock_guard<std::mutex> lock(mutex_);
-    PrepareLocked(config);
+    if (!config.use_prepared_reference) PrepareLocked(config);
     packet_seconds_ = 0;
     packet_count_ = 0;
     const auto chunks = TokenizePocketText(tokenizer_, text, language_);
@@ -252,13 +284,18 @@ class MaliPocketResident final : public PocketG720Resident {
     return value;
   }
 
-  void PrepareLocked(const GenerationConfig& config) const {
+  void RecordReferencePrefill(CommandBuffer& plan, int rows) const {
+    stages_.Run(plan, "pocket_prefill_position", 1, 1, flow_.Input(), stages_.Reference(), 0);
+    flow_.PrefillOnDevice(plan, rows);
+  }
+
+  void PrepareLocked(const GenerationConfig& config, voice_reference::Bytes* exported = nullptr) const {
     const auto& audio = config.reference_audio;
     const auto rate = config.reference_sample_rate;
     const bool pause = Setting(config, "reference_pause", 1) != 0;
     Require(rate >= 1000 && rate <= 384000 && !audio.empty() && audio.size() <= size_t(rate) * 30,
                   "Pocket reference must have a valid rate and at most 30 seconds of mono PCM");
-    if (rate == reference_rate_ && pause == reference_pause_ && audio == reference_audio_) return;
+    if (!exported && rate == reference_rate_ && pause == reference_pause_ && audio == reference_audio_) return;
     const int count = audio.size();
     const int samples = (int64_t(count) * SampleRate() + rate - 1) / rate;
     const int frames = (samples + pocket::kSamples - 1) / pocket::kSamples + int(pause);
@@ -269,11 +306,21 @@ class MaliPocketResident final : public PocketG720Resident {
     reference_rate_ = 0;
     CommandBuffer plan(gpu_.platform, gpu_.queue.get());
     stages_.Encode(plan, scratch, raw.get(), count, rate, samples, padded, pause, flow_.Residual());
-    stages_.Run(plan, "pocket_prefill_position", 1, 1, flow_.Input(), stages_.Reference(), 0);
-    flow_.PrefillOnDevice(plan, frames + 1);
+    if (!exported) RecordReferencePrefill(plan, frames + 1);
     plan.Finalize();
     Object<cl_event> event(plan.Enqueue(), gpu_.cl.ReleaseEvent);
     Check(gpu_.cl.Finish(gpu_.queue.get()), "Pocket GPU reference preparation");
+    if (exported) {
+      constexpr size_t meta_bytes = 2 * sizeof(int32_t);
+      const size_t embedding_bytes = size_t(frames + 1) * kHidden * sizeof(float);
+      auto staging = gpu_.MakeBuffer(embedding_bytes);
+      exported->resize(meta_bytes + embedding_bytes);
+      gpu_.Copy(stages_.Reference(), staging.get(), meta_bytes);
+      gpu_.Read(staging, exported->data(), meta_bytes);
+      gpu_.Copy(flow_.Residual(), staging.get(), embedding_bytes);
+      gpu_.Read(staging, exported->data() + meta_bytes, embedding_bytes);
+      return;
+    }
     reference_audio_ = audio;
     reference_pause_ = pause;
     reference_rate_ = rate;

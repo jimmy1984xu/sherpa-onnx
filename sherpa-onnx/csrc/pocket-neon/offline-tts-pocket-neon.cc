@@ -14,6 +14,7 @@
 #include "sherpa-onnx/csrc/moss-audio.h"
 #include "sherpa-onnx/csrc/pocket-tts-aot.h"
 #include "sherpa-onnx/csrc/neon-threads.h"
+#include "sherpa-onnx/csrc/voice-reference.h"
 
 namespace sherpa_onnx {
 namespace {
@@ -172,13 +173,12 @@ OfflineTtsPocketNeonImpl::State OfflineTtsPocketNeonImpl::RunMain(
   return output;
 }
 
-void OfflineTtsPocketNeonImpl::PrepareLocked(const GenerationConfig& config) const {
+MossOrt::Value OfflineTtsPocketNeonImpl::EncodeReference(const GenerationConfig& config) const {
   require(config.reference_sample_rate > 0 && !config.reference_audio.empty() &&
               config.reference_audio.size() <= 30ULL * config.reference_sample_rate &&
               std::all_of(config.reference_audio.begin(), config.reference_audio.end(),
                           [](float value) { return std::isfinite(value); }),
           "Pocket TTS requires up to 30 seconds of finite mono reference PCM");
-  if (reference_rate_ == config.reference_sample_rate && reference_ == config.reference_audio) return;
   auto audio = config.reference_audio;
   if (config.reference_sample_rate != kPocketRate) {
     const float cutoff = .495f * std::min(config.reference_sample_rate, kPocketRate);
@@ -190,12 +190,46 @@ void OfflineTtsPocketNeonImpl::PrepareLocked(const GenerationConfig& config) con
   audio.resize((audio.size() + kPcmPerFrame - 1) / kPcmPerFrame * kPcmPerFrame, 0.f);
   State inputs;
   inputs.emplace("audio", Input(audio.data(), audio.size(), {1, 1, static_cast<int64_t>(audio.size())}));
-  auto encoded = std::move(encoder_.run(std::move(inputs)).at("latents"));
+  return std::move(encoder_.run(std::move(inputs)).at("latents"));
+}
+
+void OfflineTtsPocketNeonImpl::SetPrefix(MossOrt::Value encoded) const {
   auto prefix = Initialize(bundle_.at("flow_lm_state_manifest"));
   RunMain(filled<float>({1, 0, kLatent}, 0.f), std::move(encoded), prefix);
   prefix_ = std::move(prefix);
+}
+
+void OfflineTtsPocketNeonImpl::PrepareLocked(const GenerationConfig& config) const {
+  if (reference_rate_ > 0 && reference_rate_ == config.reference_sample_rate &&
+      reference_ == config.reference_audio) return;
+  SetPrefix(EncodeReference(config));
   reference_ = config.reference_audio;
   reference_rate_ = config.reference_sample_rate;
+}
+
+std::vector<uint8_t> OfflineTtsPocketNeonImpl::PrepareVoiceReference(
+    const GenerationConfig& config, bool export_vector) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!export_vector) {
+    PrepareLocked(config);
+    return {};
+  }
+  const auto encoded = EncodeReference(config);
+  const auto info = encoded.GetTensorTypeAndShapeInfo();
+  const auto shape = info.GetShape();
+  require(shape.size() == 3 && shape[0] == 1 && shape[2] == kEmbedding &&
+          shape[1] > 0 && shape[1] <= 384, "Invalid Pocket reference embedding shape");
+  return voice_reference::Pack(encoded.GetTensorData<float>(), info.GetElementCount());
+}
+
+void OfflineTtsPocketNeonImpl::LoadVoiceReference(const std::vector<uint8_t>& payload) {
+  const auto embedding = voice_reference::Unpack<float>(payload);
+  require(embedding.size() % kEmbedding == 0 && embedding.size() <= 384 * kEmbedding &&
+          voice_reference::Finite(embedding), "Invalid Pocket reference embedding");
+  std::lock_guard<std::mutex> lock(mutex_);
+  SetPrefix(tensor(embedding.data(), {1, static_cast<int64_t>(embedding.size() / kEmbedding), kEmbedding}));
+  reference_.clear();
+  reference_rate_ = 0;
 }
 
 double OfflineTtsPocketNeonImpl::PrepareReference(const GenerationConfig& config) const {
@@ -238,7 +272,8 @@ GeneratedAudio OfflineTtsPocketNeonImpl::Generate(const std::string& text,
                                                  GeneratedAudioCallback callback) const {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto chunks = TokenizePocketText(tokenizer_, text, bundle_.at("language"));
-  PrepareLocked(config);
+  if (!config.use_prepared_reference) PrepareLocked(config);
+  require(!prefix_.empty(), "Missing Pocket voice reference");
   const auto seed = moss::Seed(config, 20261126);
   const float temperature = bundle_.at("language") == "spanish" ? .2f : .3f;
   constexpr float eos = -4.f;

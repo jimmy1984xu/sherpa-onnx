@@ -133,9 +133,18 @@ public:
     }
 
     PreparedReference prepareReference(const float* pcm, I32 samples) {
+        return prepareReference(encodeVoice(pcm, samples));
+    }
+
+    std::vector<I32> encodeVoice(const float* pcm, I32 samples) {
         require(pcm && samples > 0, "a 48 kHz planar stereo reference is required");
-        const auto codes = encodeReference(pcm, samples);
-        require(!codes.empty() && codes.size() % nVq_ == 0, "invalid reference codec frames");
+        return encodeReference(pcm, samples);
+    }
+
+    PreparedReference prepareReference(const std::vector<I32>& codes) {
+        require(!codes.empty() && codes.size() % nVq_ == 0 &&
+                std::all_of(codes.begin(), codes.end(), [&](I32 code) { return code >= 0 && code < bins_; }),
+                "invalid reference codec frames");
         auto rows = clonePrefixRows(codes);
         PreparedReference reference;
         reference.prefixLength = rows.size() / width_;

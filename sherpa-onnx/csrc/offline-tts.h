@@ -79,6 +79,7 @@ struct GenerationConfig {
   // Please see the Generate method of each model in ./offline-tts-xx-impl.h
   // e.g., in ./offline-tts-pocket-impl.h
   std::unordered_map<std::string, std::string> extra;
+  bool use_prepared_reference = false;  // Set by OfflineTts for bound instances.
 
   std::string GetExtraString(const std::string &key,
                              const std::string &def = "") const;
@@ -102,6 +103,9 @@ class OfflineTts {
   ~OfflineTts();
   explicit OfflineTts(const OfflineTtsConfig &config);
   explicit OfflineTts(std::unique_ptr<OfflineTtsImpl> impl);
+  std::vector<uint8_t> PrepareVoiceReference(const GenerationConfig& config,
+                                              bool export_vector);
+  void LoadVoiceReference(const std::vector<uint8_t>& payload);
 
   template <typename Manager>
   OfflineTts(Manager *mgr, const OfflineTtsConfig &config);
@@ -158,6 +162,7 @@ class OfflineTts {
 
  private:
   std::unique_ptr<OfflineTtsImpl> impl_;
+  bool reference_bound_ = false;
 };
 
 }  // namespace sherpa_onnx

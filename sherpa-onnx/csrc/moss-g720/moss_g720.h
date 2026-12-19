@@ -155,7 +155,8 @@ class MossG720 {
         hidden_.get(), seen_.get(), random_.get(), frame_.get(), sampler_tuning);
   }
 
-  double PrepareReference(const float* planar, size_t samples) {
+  double PrepareReference(const float* planar, size_t samples,
+                          std::vector<int32_t>* exported_codes = nullptr) {
     reference_rows_ = 0;
     if (!planar || samples < kFrameSamples || samples > size_t(kMaxReferenceFrames) * kFrameSamples)
       throw std::invalid_argument("MOSS requires 80 ms to 16 s of 48 kHz reference audio");
@@ -163,14 +164,8 @@ class MossG720 {
     const auto available = samples;
     samples = std::min(samples, size_t(reference_cap_) * kFrameSamples);
     const int frames = samples / kFrameSamples;
-    const auto& settings = manifest_.at("tts");
-    std::vector<int32_t> prefix;
-    Append(prefix, manifest_.at("templates").at("user_prompt_prefix_token_ids"));
-    Append(prefix, {settings.at("audio_start_token_id")});
-    const int code_start = prefix.size() / 17;
-    for (int i = 0; i < frames; ++i) Append(prefix, {settings.at("audio_user_slot_token_id")});
-    Append(prefix, {settings.at("audio_end_token_id")});
-    Append(prefix, manifest_.at("templates").at("user_prompt_after_reference_token_ids"));
+    int code_start;
+    auto prefix = ReferencePrompt(frames, code_start);
     const int rows = prefix.size() / 17;
     if (rows >= kMaxPrompt) throw std::invalid_argument("MOSS speaker prompt exceeds capacity");
 
@@ -196,8 +191,40 @@ class MossG720 {
     }
     Wait(*reference_encode_);
 
+    if (exported_codes) {
+      device_.Read(prompts_, prefix.data(), prefix.size() * sizeof(int32_t));
+      exported_codes->clear();
+      exported_codes->reserve(frames * kCodebooks);
+      for (int frame = 0; frame < frames; ++frame) {
+        const auto first = prefix.begin() + (code_start + frame) * 17 + 1;
+        exported_codes->insert(exported_codes->end(), first, first + kCodebooks);
+      }
+    }
     reference_rows_ = rows;
     return Milliseconds(start);
+  }
+
+  void LoadReference(const std::vector<int32_t>& codes) {
+    if (codes.empty() || codes.size() % kCodebooks ||
+        codes.size() > size_t(reference_cap_) * kCodebooks ||
+        !std::all_of(codes.begin(), codes.end(), [](int32_t code) { return code >= 0 && code < 1024; }))
+      throw std::invalid_argument("Invalid MOSS GPU voice reference codes");
+    const int frames = codes.size() / kCodebooks;
+    int code_start;
+    auto prefix = ReferencePrompt(frames, code_start);
+    for (int frame = 0; frame < frames; ++frame)
+      std::copy_n(codes.begin() + frame * kCodebooks, kCodebooks,
+                  prefix.begin() + (code_start + frame) * 17 + 1);
+    reference_rows_ = 0;
+    device_.Write(prompts_, prefix.data(), prefix.size() * sizeof(int32_t));
+    codec_->Reset();
+    global_->Reset();
+    const int rows = prefix.size() / 17;
+    auto plan = Plan();
+    global_->Record(*plan, prompts_.get(), hidden_.get(), rows, false);
+    plan->Finalize();
+    Wait(*plan);
+    reference_rows_ = rows;
   }
 
   Audio Generate(const std::vector<std::vector<int32_t>>& chunks, const std::vector<int32_t>& pauses,
@@ -257,6 +284,20 @@ class MossG720 {
     BlockPlan first;
     BlockPlan next;
   };
+
+  std::vector<int32_t> ReferencePrompt(int frames, int& code_start) const {
+    const auto& settings = manifest_.at("tts");
+    std::vector<int32_t> prefix;
+    Append(prefix, manifest_.at("templates").at("user_prompt_prefix_token_ids"));
+    Append(prefix, {settings.at("audio_start_token_id")});
+    code_start = prefix.size() / 17;
+    for (int i = 0; i < frames; ++i) Append(prefix, {settings.at("audio_user_slot_token_id")});
+    Append(prefix, {settings.at("audio_end_token_id")});
+    Append(prefix, manifest_.at("templates").at("user_prompt_after_reference_token_ids"));
+    if (prefix.size() / 17 >= kMaxPrompt)
+      throw std::invalid_argument("MOSS speaker prompt exceeds capacity");
+    return prefix;
+  }
 
   static void Append(std::vector<int32_t>& rows, const std::vector<int32_t>& tokens) {
     for (auto token : tokens) {
