@@ -417,11 +417,23 @@ if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
     target_sources(sherpa-onnx-core PRIVATE
       moss-neon/moss-ort.cc moss-neon/neon_ops.cc moss-neon/offline-tts-moss-impl.cc moss-tts-aot.cc
       pocket-tts-aot.cc pocket-neon/offline-tts-pocket-neon.cc)
-    set_source_files_properties(moss-neon/neon_ops.cc moss-neon/offline-tts-moss-impl.cc
-      moss-tts-aot.cc pocket-tts-aot.cc pocket-neon/offline-tts-pocket-neon.cc
-      PROPERTIES
-      COMPILE_OPTIONS "-O3;-march=armv8.6-a+fp16fml+dotprod+i8mm;-mtune=cortex-a720;-fno-lto"
+    set_source_files_properties(moss-neon/neon_ops.cc PROPERTIES
+      COMPILE_OPTIONS "-O3;-march=armv8.6-a+fp16fml+dotprod+i8mm;-fno-lto"
       INCLUDE_DIRECTORIES "${titanet_kai};${titanet_matmul}")
+    set_source_files_properties(moss-neon/offline-tts-moss-impl.cc
+      pocket-neon/offline-tts-pocket-neon.cc PROPERTIES COMPILE_OPTIONS "-O3")
+    if(SHERPA_ONNX_ENABLE_MALI_G720)
+      set(moss_gpu "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/transai-mali-g720")
+      set(moss_vendor "${moss_gpu}/core/vendor")
+      set(moss_gpu_sources moss-g720/offline-tts-moss-g720-impl.cc pocket-g720/pocket-g720.cc
+        "${moss_gpu}/core/generated/command_buffer.cc")
+      target_sources(sherpa-onnx-core PRIVATE ${moss_gpu_sources})
+      target_compile_definitions(sherpa-onnx-core PRIVATE SHERPA_ONNX_ENABLE_MOSS_G720=1)
+      set_source_files_properties(${moss_gpu_sources} PROPERTIES
+        COMPILE_OPTIONS "-O3"
+        COMPILE_DEFINITIONS CL_ENABLE_BETA_EXTENSIONS
+        INCLUDE_DIRECTORIES "${moss_gpu};${moss_vendor};${moss_vendor}/third_party/OpenCL-Headers")
+    endif()
   endif()
   target_sources(sherpa-onnx-core PRIVATE ${neon_bf16_kernels} ${neon_bf16_sources}
     nemotron-neon/runtime.cc voxlingua107-neon/runtime.cc voxlingua107-neon/neon-ops.cc)
