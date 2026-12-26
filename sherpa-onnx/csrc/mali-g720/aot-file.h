@@ -95,14 +95,50 @@ class File {
       }
       if(end!=total) throw std::runtime_error("MaliG720 AOT trailing/missing payload");
       manifest_=nlohmann::json::parse(Text("model.json"));
-      const auto family=manifest_.at("architecture").at("family").get<std::string>();
+      const auto &architecture=manifest_.at("architecture");
+      const auto &aot=manifest_.at("aot");
+      const auto family=architecture.at("family").get<std::string>();
       const bool seaco=family=="seaco-paraformer";
       const bool silero=family=="silero-vad";
       const bool titanet=family=="titanet-large";
       const bool nemotron=family=="nemotron-diarization";
       const bool punctuation=family=="ct-transformer";
       const bool language=family=="voxlingua107";
-      const std::vector<std::string> required=language?std::vector<std::string>{
+      const bool piper=family=="piper-es-carlfm-tts"||(family=="piper-en-amy-tts"||family=="piper-en-bryce-tts");
+      const bool matcha=family=="matcha-tts";
+      const bool moss=family=="moss-tts-nano";
+      const bool pocket=family=="pocket-tts";
+      const auto provider=(pocket || moss) ? aot.at("provider").get<std::string>() : std::string{};
+      const bool pocket_gpu=pocket && provider=="MaliG720";
+      if(pocket && ((provider=="neon" &&
+                      (aot.at("kernel_abi")!="pocket-neon-v1" || aot.at("graph_format")!="ort" ||
+                       aot.at("ort_runtime")!="1.32.0" || architecture.at("precision")!="w8a8")) ||
+                    (pocket_gpu && (aot.at("kernel_abi")!="pocket-g720-resident-v1" ||
+                                    architecture.at("precision")!="w8a8-fp16")) ||
+                    (provider!="neon" && !pocket_gpu)))
+        throw std::runtime_error("Unsupported Pocket TTS AOT provider or ABI");
+      if(moss && ((provider=="neon" && (aot.at("kernel_abi")!="moss-neon-v1" ||
+                    aot.at("graph_format")!="ort" || aot.at("ort_runtime")!="1.32.0")) ||
+                  (provider=="MaliG720" && aot.at("kernel_abi")!="moss-g720-refresh8-v1") ||
+                  (provider!="neon" && provider!="MaliG720")))
+        throw std::runtime_error("Unsupported MOSS AOT provider or ABI");
+      std::vector<std::string> required=pocket_gpu ? std::vector<std::string>{
+        "model.json","gpu/pocket-flow.clbin","gpu/pocket-resident.clbin"}:
+        pocket ? std::vector<std::string>{
+        "model.json",
+        "tts/en-bundle.json","tts/en-tokenizer.model","tts/en-text_conditioner.ort",
+        "tts/en-mimi_encoder.ort","tts/en-mimi_decoder.ort","tts/en-flow_lm_main.ort","tts/en-flow_lm_flow.ort",
+        "tts/es-bundle.json","tts/es-tokenizer.model","tts/es-text_conditioner.ort",
+        "tts/es-mimi_encoder.ort","tts/es-mimi_decoder.ort","tts/es-flow_lm_main.ort","tts/es-flow_lm_flow.ort"}:
+        moss && provider=="neon" ? std::vector<std::string>{
+        "model.json","tts/moss.json","tokenizer/tokenizer.model",
+        "tts/moss_audio_tokenizer_decode_step.ort","tts/moss_audio_tokenizer_encode.ort",
+        "tts/moss_tts_continue_prefill.ort","tts/moss_tts_decode_step.ort",
+        "tts/moss_tts_local_fixed_sampled_frame.ort","tts/moss_tts_prefill.ort"}:moss ? std::vector<std::string>{
+        "model.json","tts/moss.json","tokenizer/tokenizer.model","tts/global.bin","tts/global.json",
+        "tts/sampler.bin","tts/sampler.json","tts/codec.bin","tts/codec.json",
+        "gpu/control.clbin","gpu/global.clbin","gpu/sampler.clbin","gpu/codec.clbin"}:
+        piper?std::vector<std::string>{"model.json","tts/encoder.ort","tts/decoder.ort","tts/frontend.bin"}:matcha?std::vector<std::string>{"model.json","tts/acoustic.ort","tts/vocoder.ort","tts/frontend.bin"}:language?std::vector<std::string>{
         "model.json","language/model.onnx","language/lang_map.json"}:punctuation?std::vector<std::string>{
         "model.json","punctuation/model.onnx"}:nemotron?std::vector<std::string>{
         "model.json","diarization/embed.onnx","diarization/step_int8.onnx",
@@ -114,14 +150,19 @@ class File {
         std::vector<std::string>{"model.json","tokens.txt","encoder/encoder.full.nemo.plan.taig720",
         "encoder/encoder.weights.bin","encoder/encoder_primary.clbin","encoder/encoder_alternate.clbin",
         "encoder/encoder_tiny.clbin","gpu/frontend.bin","gpu/tdt_weights.bin","gpu/frontend_tdt.clbin","gpu/frontend_tdt_trace.clbin"};
-      if((!language && !punctuation && !nemotron && !titanet && !silero && !seaco && family!="parakeet-tdt") || manifest_.at("format")!=2 ||
+      if (pocket_gpu)
+        for (const std::string language : {"en", "es"})
+          for (const char* asset : {"flow_plan.json", "flow_weights.bin", "resident.json",
+                                    "resident.bin", "tokenizer.model"})
+            required.push_back("tts/" + language + "-" + asset);
+      if((!pocket && !moss && !piper && !matcha && !language && !punctuation && !nemotron && !titanet && !silero && !seaco && family!="parakeet-tdt") || manifest_.at("format")!=2 ||
          manifest_.at("assets").size()!=required.size()-1 || entries_.size()!=required.size())
         throw std::runtime_error("AOT compiled manifest required");
       for(const auto &name:required) Asset(name);
       std::map<std::string,bool> seen;
       for(const auto &asset:manifest_.at("assets")) {
         const std::string role=asset.at("role"),name=asset.at("name");
-        if((role!="tokens"&&role!="encoder"&&role!="gpu"&&role!="seaco"&&role!="tokenizer"&&role!="vad"&&role!="speaker"&&role!="diarization"&&role!="punctuation"&&role!="language") || name.empty() ||
+        if((role!="tokens"&&role!="encoder"&&role!="gpu"&&role!="seaco"&&role!="tokenizer"&&role!="vad"&&role!="speaker"&&role!="diarization"&&role!="punctuation"&&role!="language"&&role!="tts") || name.empty() ||
            name.find_first_of("/\\")!=std::string::npos || name=="." || name=="..")
           throw std::runtime_error("MaliG720 AOT invalid asset name");
         const std::string key=(role=="tokens"?"":role+"/")+name;
